@@ -103,6 +103,21 @@ internal static partial class Program
         menu.Items.Add(new MenuItem { Header = new string('A', 400), IsEnabled = false });
         menu.Measure(new Size(4000, 2000));
         Check(menu.DesiredSize.Width <= 285, $"右键菜单宽度应受控于 285px 以内，实际 {menu.DesiredSize.Width:F1}");
+
+        // Verify 1-digit BigDate ("1" + "十月廿三") is horizontally centered inside the 183x183 card.
+        var dec1 = new DateTime(2026, 12, 1, 21, 52, 0);
+        var dateCard = new CalendarCard(Variant.Date, dec1, dec1, [], _ => { }, _ => { }, _ => { }, () => { }, false).Root;
+        var cardSize = CalendarCard.Sizes[(int)Variant.Date];
+        dateCard.Measure(cardSize);
+        dateCard.Arrange(new Rect(cardSize));
+        dateCard.UpdateLayout();
+        var digitPath = Tree(dateCard).OfType<System.Windows.Shapes.Path>().Single(p => AutomationProperties.GetName(p) == "1");
+        var lunarPanel = Tree(dateCard).OfType<StackPanel>().Single(p => AutomationProperties.GetName(p) == "十月廿三");
+        var leftEdge = digitPath.TransformToAncestor(dateCard).Transform(new Point(0, 0)).X;
+        var rightEdge = lunarPanel.TransformToAncestor(dateCard).Transform(new Point(lunarPanel.ActualWidth, 0)).X;
+        double visualCenter = (leftEdge + rightEdge) / 2.0;
+        Check(Math.Abs(visualCenter - cardSize.Width / 2.0) <= 2.0,
+            $"1位大字日期应水平居中（期望 {cardSize.Width / 2.0:F1}，实际 {visualCenter:F1}，左={leftEdge:F1} 右={rightEdge:F1}）");
     }
     private static void CheckCache(string path)
     {

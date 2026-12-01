@@ -416,7 +416,8 @@ public sealed partial class CalendarCard
         group.Children.Add(heading);
 
         var line = Row();
-        line.Margin = new Thickness(-1, 12, 0, 0);
+        line.HorizontalAlignment = HorizontalAlignment.Center;
+        line.Margin = new Thickness(0, 12, 0, 0);
         var numeral = new FormattedText(now.Day.ToString(), Dates.Chinese, FlowDirection.LeftToRight,
             new Typeface(WidgetFonts.Display, FontStyles.Normal, FontWeights.Medium, FontStretches.Normal),
             100, ink, 1);
@@ -439,11 +440,28 @@ public sealed partial class CalendarCard
         line.Height = 86;
         line.Children.Add(digits);
 
-        var lunar = Text(string.Join("\n", Dates.LunarDate(now).ToCharArray()), 17.5, ink, FontWeights.SemiBold);
-        TightLines(lunar, Dates.LunarDate(now).Length > 4 ? 15 : 18);
-        lunar.Margin = new Thickness(4, 0, 0, 0);
-        lunar.RenderTransform = new TranslateTransform(0, -2.5);
-        line.Children.Add(lunar);
+        // Render vertical lunar glyphs as smooth vector geometry (matching the numeral) so
+        // unhinted PingFang SC characters like "廿" never get uneven DirectWrite pixel-snapping.
+        string lunarText = Dates.LunarDate(now);
+        bool longLunar = lunarText.Length > 4;
+        double glyphSize = longLunar ? 14.5 : 17.5;
+        double step = longLunar ? 14.5 : 18.0;
+        var lunarTypeface = new Typeface(WidgetFonts.Text, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+        var lunarCol = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(now.Day < 10 ? 7 : 5, 0, 0, 0),
+            RenderTransform = new TranslateTransform(0, -5.5)
+        };
+        AutomationProperties.SetName(lunarCol, lunarText);
+        foreach (char c in lunarText)
+        {
+            var ft = new FormattedText(c.ToString(), Dates.Chinese, FlowDirection.LeftToRight, lunarTypeface, glyphSize, ink, 1);
+            var cell = new Grid { Width = glyphSize, Height = step };
+            cell.Children.Add(new Path { Data = ft.BuildGeometry(new Point(0, 0)), Fill = ink });
+            lunarCol.Children.Add(cell);
+        }
+        line.Children.Add(lunarCol);
         group.Children.Add(line);
         body.Children.Add(group);
     }
