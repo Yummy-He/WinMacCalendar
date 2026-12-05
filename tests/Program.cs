@@ -71,7 +71,89 @@ internal static partial class Program
         CheckTimelineLayers(null);
         CheckSummaryAndCourseScenario(args.ElementAtOrDefault(3));
         CheckSyncErrorAndMenuBounds();
-        Console.WriteLine("通过：农历、日期边界、日程编辑、重复日程、SQLite、CalDAV 同步、七种 WPF 视图、月历交互、双栏摘要智能排布及右键菜单宽度边界。");
+        CheckSubscriptions();
+        Console.WriteLine("通过：农历、日期边界、日程编辑、重复日程、SQLite、CalDAV 同步、ICS 节假日订阅、七种 WPF 视图、月历交互、双栏摘要智能排布及右键菜单宽度边界。");
+    }
+
+    private static void CheckSubscriptions()
+    {
+        Check(SubscriptionClient.NormalizeUrl("webcal://calendars.icloud.com/holidays/cn_zh.ics")
+            == "https://calendars.icloud.com/holidays/cn_zh.ics", "webcal 协议归一化为 https");
+        Check(SubscriptionPresets.BuiltIn.Count >= 5 && SubscriptionPresets.BuiltIn[0].Name == "中国大陆节假日", "内置中国大陆节假日预设");
+
+        string sampleHolidayIcs = """
+            BEGIN:VCALENDAR
+            VERSION:2.0
+            PRODID:icalendar-ruby
+            X-WR-CALNAME:中国大陆节假日
+            BEGIN:VEVENT
+            DTSTAMP;VALUE=DATE:19760401
+            UID:holiday-ny-1
+            DTSTART;VALUE=DATE:20260101
+            SUMMARY;LANGUAGE=zh_CN:元旦
+            RRULE:FREQ=YEARLY;COUNT=3
+            CATEGORIES:節慶
+            END:VEVENT
+            BEGIN:VEVENT
+            DTSTAMP;VALUE=DATE:19760401
+            UID:holiday-ny-2
+            DTSTART;VALUE=DATE:20260101
+            SUMMARY;LANGUAGE=zh_CN:元旦（休）
+            X-APPLE-SPECIAL-DAY:WORK-HOLIDAY
+            END:VEVENT
+            END:VCALENDAR
+            """;
+
+        string? capturedIfNoneMatch = null;
+        var replies = new Queue<Func<HttpRequestMessage, HttpResponseMessage>>();
+        replies.Enqueue(_ =>
+        {
+            var resp = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(sampleHolidayIcs, Encoding.UTF8, "text/calendar")
+            };
+            resp.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"v1-holiday\"");
+            return resp;
+        });
+        replies.Enqueue(req =>
+        {
+            capturedIfNoneMatch = req.Headers.IfNoneMatch.ToString();
+            return new HttpResponseMessage(HttpStatusCode.NotModified);
+        });
+
+        using var server = new Server(replies);
+        var fetched = SubscriptionClient.FetchAsync(
+            "webcal://calendars.icloud.com/holidays/cn_zh.ics",
+            ct: default,
+            handler: server).GetAwaiter().GetResult();
+        Check(!fetched.NotModified && fetched.DetectedName == "中国大陆节假日" && fetched.EventCount == 2,
+            "首次抓取应解析出日历名称和事件数");
+
+        var notMod = SubscriptionClient.FetchAsync(
+            "https://calendars.icloud.com/holidays/cn_zh.ics",
+            etag: fetched.Etag,
+            ct: default,
+            handler: server).GetAwaiter().GetResult();
+        Check(notMod.NotModified && capturedIfNoneMatch == "\"v1-holiday\"",
+            "携带 ETag 刷新应正确识别 304 Not Modified");
+
+        using var memStore = new CalendarStore(":memory:");
+        var sub = new CalendarSubscription(
+            SubscriptionClient.MakeId("https://calendars.icloud.com/holidays/cn_zh.ics"),
+            fetched.DetectedName,
+            "https://calendars.icloud.com/holidays/cn_zh.ics",
+            "#F29323",
+            IsHoliday: true);
+        memStore.Save(sub.Scope, new("feed.ics", fetched.Ics, fetched.Etag, ""));
+        var source = CalendarSource.From(sub);
+        var expanded = Events.Expand(memStore.List(sub.Scope).Single(), new DateTime(2026, 1, 1), new DateTime(2026, 1, 5))
+            .Select(e => e with { Source = source, Holiday = e.Holiday || source.IsHoliday })
+            .ToList();
+        Check(expanded.Count == 2 && expanded.All(e => e.AllDay && e.Holiday && !e.Editable && e.End == new DateTime(2026, 1, 2)),
+            $"Apple 节假日 ICS 展开异常：count={expanded.Count}");
+
+        memStore.RemoveScope(sub.Scope);
+        Check(memStore.List(sub.Scope).Count == 0, "退订后应清空本地缓存 scope");
     }
 
     private static void CheckSyncErrorAndMenuBounds()

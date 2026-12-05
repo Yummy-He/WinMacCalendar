@@ -29,6 +29,7 @@ public sealed class MainWindow : Window
     private readonly System.Drawing.Icon trayIcon;
 
     private readonly List<WidgetInstance> widgets = [];
+    private readonly List<CalendarSubscription> subscriptions = [];
     private readonly Dictionary<string, WidgetWindow> extraWindows = new();
     private readonly DispatcherTimer desktopLayerTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private IDisposable? desktopWatch;
@@ -56,8 +57,9 @@ public sealed class MainWindow : Window
     private readonly HashSet<string> hidden;
 
     private WidgetInstance Primary => widgets[0];
-    private IEnumerable<CalendarSource> Sources => new[] { CalendarSource.Local }.Concat(
-        account?.Calendars.Select(c => CalendarSource.From(account, c)) ?? Enumerable.Empty<CalendarSource>());
+    private IEnumerable<CalendarSource> Sources => new[] { CalendarSource.Local }
+        .Concat(account?.Calendars.Select(c => CalendarSource.From(account, c)) ?? Enumerable.Empty<CalendarSource>())
+        .Concat(subscriptions.Select(CalendarSource.From));
     private IEnumerable<CalendarSource> Visible => Sources.Where(s => !hidden.Contains(s.Scope));
     private bool Writable => Visible.Any(s => s.Writable);
     private bool IsDark => Palette.ResolveDark(themePreference);
@@ -90,6 +92,7 @@ public sealed class MainWindow : Window
 
         var saved = store.Get("account");
         account = Account.Load(saved);
+        LoadSubscriptions();
         string filter = store.Get("hiddenCalendars");
         hidden = filter == "" ? new() : JsonSerializer.Deserialize<HashSet<string>>(filter) ?? new();
         if (filter == "" && account != null)
@@ -571,7 +574,7 @@ public sealed class MainWindow : Window
         foreach (var source in Visible)
             foreach (var item in store.List(source.Scope).Where(r => r.Pending != "delete"))
             {
-                try { result.AddRange(Events.Expand(item, from, to).Select(e => e with { Source = source })); }
+                try { result.AddRange(Events.Expand(item, from, to).Select(e => e with { Source = source, Holiday = e.Holiday || source.IsHoliday })); }
                 catch (Exception ex)
                 {
                     string reason = source.Name + " · " + ex.GetBaseException().Message;
@@ -812,10 +815,10 @@ public sealed class MainWindow : Window
             settingsWindow?.NotifyWidgetsChanged();
         }, snapToGrid));
         menu.Items.Add(Item("全部移回主屏幕", ResetAllPositions));
-        if (account != null)
+        if (account != null || subscriptions.Count > 0)
         {
             menu.Items.Add(new Separator());
-            menu.Items.Add(Item("立即同步", async () => await Sync()));
+            menu.Items.Add(Item("立即同步", async () => await Sync(forceSubscriptions: true)));
             menu.Items.Add(StatusMenuItem(syncText, syncDetail));
         }
         menu.Items.Add(new Separator());
@@ -864,15 +867,16 @@ public sealed class MainWindow : Window
         var sources = new MenuItem { Header = "显示日历" };
         foreach (var source in Sources)
         {
-            var entry = Item(source.Name + (source.Writable ? "" : "（只读）"), () => ToggleSource(source), !hidden.Contains(source.Scope));
-            entry.Header = Dialogs.SourceLabel(source.Name + (source.Writable ? "" : "（只读）"), source.Accent, night, maxTextWidth: 200);
+            string suffix = source.IsSubscription ? "（订阅）" : source.Writable ? "" : "（只读）";
+            var entry = Item(source.Name + suffix, () => ToggleSource(source), !hidden.Contains(source.Scope));
+            entry.Header = Dialogs.SourceLabel(source.Name + suffix, source.Accent, night, maxTextWidth: 200);
             sources.Items.Add(entry);
         }
         menu.Items.Add(sources);
 
-        if (account != null)
+        if (account != null || subscriptions.Count > 0)
         {
-            menu.Items.Add(Item("立即同步", async () => await Sync()));
+            menu.Items.Add(Item("立即同步", async () => await Sync(forceSubscriptions: true)));
             menu.Items.Add(StatusMenuItem(syncText, syncDetail));
         }
 
@@ -997,7 +1001,12 @@ public sealed class MainWindow : Window
             },
             ConnectAccount = ownerWin => ConnectFrom(ownerWin),
             DisconnectAccount = Disconnect,
-            SyncNow = Sync,
+            SyncNow = () => Sync(forceSubscriptions: true),
+            GetSubscriptions = () => subscriptions.ToList(),
+            AddSubscription = ownerWin => AddSubscriptionFrom(ownerWin),
+            QuickAddPreset = (ownerWin, preset) => QuickAddPresetAsync(ownerWin, preset),
+            RemoveSubscription = RemoveSubscription,
+            RefreshSubscriptions = onlyId => RefreshSubscriptionsAsync(onlyId),
             ResetAllPositions = ResetAllPositions,
             GoToday = Today,
             GetDataFolder = () => store.FolderPath,
@@ -1067,6 +1076,7 @@ public sealed class MainWindow : Window
                 if (double.TryParse(store.Get("opacity"), CultureInfo.InvariantCulture, out var op) && double.IsFinite(op))
                     cardOpacity = Math.Clamp(op, 0.75, 1.0);
                 account = Account.Load(store.Get("account"));
+                LoadSubscriptions();
                 string filter = store.Get("hiddenCalendars");
                 hidden.Clear();
                 if (filter != "")
@@ -1091,7 +1101,7 @@ public sealed class MainWindow : Window
         }
 
         Dialogs.Alert(ownerWindow, "缓存位置已更改", $"本地缓存已成功切换到：\n{store.FolderPath}", IsDark);
-        if (account != null) _ = Sync();
+        if (account != null || subscriptions.Count > 0) _ = Sync();
         return true;
     }
 
@@ -1229,6 +1239,193 @@ public sealed class MainWindow : Window
         await Sync();
     }
 
+    private void LoadSubscriptions()
+    {
+        subscriptions.Clear();
+        string raw = store.Get("subscriptions");
+        if (string.IsNullOrWhiteSpace(raw)) return;
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<List<CalendarSubscription>>(raw);
+            if (parsed == null) return;
+            foreach (var sub in parsed)
+            {
+                if (string.IsNullOrWhiteSpace(sub.Id) || string.IsNullOrWhiteSpace(sub.Url)) continue;
+                subscriptions.Add(sub with
+                {
+                    Name = string.IsNullOrWhiteSpace(sub.Name) ? "订阅日历" : sub.Name,
+                    Color = SubscriptionClient.NormalizeColor(sub.Color, sub.Url),
+                    RefreshMinutes = Math.Clamp(sub.RefreshMinutes <= 0 ? 360 : sub.RefreshMinutes, 30, 10080)
+                });
+            }
+        }
+        catch { }
+    }
+
+    private void SaveSubscriptions() => store.Set("subscriptions", JsonSerializer.Serialize(subscriptions));
+
+    private bool AddSubscriptionFrom(Window ownerWindow)
+    {
+        var choice = Dialogs.AddSubscription(ownerWindow, subscriptions.Select(s => s.Url).ToList(), IsDark);
+        if (choice == null) return false;
+        ApplyAddedSubscription(choice.Subscription, choice.Ics);
+        return true;
+    }
+
+    private async Task<bool> QuickAddPresetAsync(Window ownerWindow, SubscriptionPreset preset)
+    {
+        string url = SubscriptionClient.NormalizeUrl(preset.Url);
+        if (subscriptions.Any(s => string.Equals(s.Url, url, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        try
+        {
+            var fetched = await SubscriptionClient.FetchAsync(url, ct: closing.Token);
+            if (isClosing) return false;
+            var sub = new CalendarSubscription(
+                Id: SubscriptionClient.MakeId(url),
+                Name: string.IsNullOrWhiteSpace(preset.Name) ? fetched.DetectedName : preset.Name,
+                Url: url,
+                Color: preset.Color,
+                IsHoliday: preset.IsHoliday,
+                RefreshMinutes: 360,
+                Etag: fetched.Etag,
+                LastModified: fetched.LastModified,
+                LastSyncedUtc: DateTime.UtcNow,
+                EventCount: fetched.EventCount,
+                LastError: "");
+            ApplyAddedSubscription(sub, fetched.Ics);
+            return true;
+        }
+        catch (OperationCanceledException) when (isClosing) { return false; }
+        catch (Exception ex)
+        {
+            if (!isClosing)
+                Dialogs.Alert(ownerWindow, "订阅失败", $"无法获取「{preset.Name}」日历：\n{ex.Message}", IsDark);
+            return false;
+        }
+    }
+
+    private void ApplyAddedSubscription(CalendarSubscription sub, string ics)
+    {
+        subscriptions.RemoveAll(s => s.Id == sub.Id || string.Equals(s.Url, sub.Url, StringComparison.OrdinalIgnoreCase));
+        subscriptions.Add(sub);
+        store.Save(sub.Scope, new("feed.ics", ics, sub.Etag, ""));
+        hidden.Remove(sub.Scope);
+        SaveSubscriptions();
+        SaveFilter();
+        if (account == null)
+        {
+            syncText = "上次同步 " + DateTime.Now.ToString("HH:mm");
+            syncDetail = "";
+        }
+    }
+
+    private void RemoveSubscription(string id)
+    {
+        int idx = subscriptions.FindIndex(s => s.Id == id);
+        if (idx < 0) return;
+        var sub = subscriptions[idx];
+        subscriptions.RemoveAt(idx);
+        store.RemoveScope(sub.Scope);
+        hidden.Remove(sub.Scope);
+        SaveSubscriptions();
+        SaveFilter();
+    }
+
+    private async Task RefreshSubscriptionsAsync(string? onlyId)
+    {
+        if (isClosing || subscriptions.Count == 0) return;
+        await syncLock.WaitAsync(closing.Token);
+        var revision = store.Revision;
+        try
+        {
+            var failures = await SyncSubscriptionsCoreAsync(force: true, onlyId: onlyId, closing.Token);
+            if (account == null)
+            {
+                if (failures.Count == 0) { syncText = "上次同步 " + DateTime.Now.ToString("HH:mm"); syncDetail = ""; }
+                else (syncText, syncDetail) = FormatSyncFailure(failures);
+            }
+        }
+        catch (OperationCanceledException) when (isClosing) { }
+        finally
+        {
+            syncLock.Release();
+            if (!isClosing && (cacheDirty || revision != store.Revision))
+            {
+                cacheDirty = true;
+                RenderAll();
+            }
+        }
+    }
+
+    private async Task<List<(string Target, Exception Error)>> SyncSubscriptionsCoreAsync(bool force, string? onlyId, CancellationToken ct)
+    {
+        var failures = new List<(string Target, Exception Error)>();
+        bool metaChanged = false;
+        var snapshot = subscriptions.ToList();
+        foreach (var sub in snapshot)
+        {
+            if (onlyId != null && sub.Id != onlyId) continue;
+            ct.ThrowIfCancellationRequested();
+
+            bool hasCachedData = store.List(sub.Scope).Count > 0;
+            bool isDue = force || !hasCachedData || sub.LastSyncedUtc == null
+                || DateTime.UtcNow - sub.LastSyncedUtc.Value >= TimeSpan.FromMinutes(sub.RefreshMinutes);
+            if (!isDue) continue;
+
+            try
+            {
+                var fetched = await SubscriptionClient.FetchAsync(
+                    sub.Url,
+                    hasCachedData ? sub.Etag : null,
+                    hasCachedData ? sub.LastModified : null,
+                    ct);
+                ct.ThrowIfCancellationRequested();
+
+                CalendarSubscription updated;
+                if (fetched.NotModified)
+                {
+                    updated = sub with
+                    {
+                        Etag = string.IsNullOrWhiteSpace(fetched.Etag) ? sub.Etag : fetched.Etag,
+                        LastModified = string.IsNullOrWhiteSpace(fetched.LastModified) ? sub.LastModified : fetched.LastModified,
+                        LastSyncedUtc = DateTime.UtcNow,
+                        LastError = ""
+                    };
+                }
+                else
+                {
+                    store.Save(sub.Scope, new("feed.ics", fetched.Ics, fetched.Etag, ""));
+                    updated = sub with
+                    {
+                        Etag = fetched.Etag,
+                        LastModified = fetched.LastModified,
+                        LastSyncedUtc = DateTime.UtcNow,
+                        EventCount = fetched.EventCount,
+                        LastError = ""
+                    };
+                    cacheDirty = true;
+                }
+
+                int idx = subscriptions.FindIndex(s => s.Id == sub.Id);
+                if (idx >= 0) { subscriptions[idx] = updated; metaChanged = true; }
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                failures.Add((sub.Name, ex));
+                int idx = subscriptions.FindIndex(s => s.Id == sub.Id);
+                if (idx >= 0)
+                {
+                    subscriptions[idx] = subscriptions[idx] with { LastError = SummarizeSyncError(ex) };
+                    metaChanged = true;
+                }
+            }
+        }
+
+        if (metaChanged) SaveSubscriptions();
+        return failures;
+    }
+
     private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
     {
         if (isClosing || e.Reason is not (SessionSwitchReason.SessionUnlock or SessionSwitchReason.SessionLogon)) return;
@@ -1236,7 +1433,7 @@ public sealed class MainWindow : Window
         {
             if (isClosing) return;
             LowerAll();
-            if (account != null && (syncText.StartsWith("同步失败") || DateTime.Now - lastAttempt >= TimeSpan.FromSeconds(10)))
+            if ((account != null || subscriptions.Count > 0) && (syncText.StartsWith("同步失败") || DateTime.Now - lastAttempt >= TimeSpan.FromSeconds(10)))
                 TriggerDelayedRecoverySync();
         });
     }
@@ -1246,7 +1443,7 @@ public sealed class MainWindow : Window
         if (isClosing || !e.IsAvailable) return;
         _ = Dispatcher.BeginInvoke(() =>
         {
-            if (isClosing || account == null) return;
+            if (isClosing || (account == null && subscriptions.Count == 0)) return;
             if (syncText.StartsWith("同步失败") || syncText == "等待同步")
                 TriggerDelayedRecoverySync();
         });
@@ -1263,7 +1460,7 @@ public sealed class MainWindow : Window
         try
         {
             await Task.Delay(1500, closing.Token);
-            if (!isClosing && account != null) await Sync();
+            if (!isClosing && (account != null || subscriptions.Count > 0)) await Sync();
         }
         catch (OperationCanceledException) { }
         finally
@@ -1320,52 +1517,66 @@ public sealed class MainWindow : Window
         return string.Join(" ", text.Split(['\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries)).Trim();
     }
 
-    private async Task Sync()
+    private async Task Sync(bool forceSubscriptions = false)
     {
         var active = account;
-        if (active == null || isClosing || !await syncLock.WaitAsync(0)) return;
+        bool hasSubs = subscriptions.Count > 0;
+        if ((active == null && !hasSubs) || isClosing || !await syncLock.WaitAsync(0)) return;
         lastAttempt = DateTime.Now;
         var revision = store.Revision;
-        syncText = "正在同步…";
+        if (active != null || forceSubscriptions) syncText = "正在同步…";
         using var request = CancellationTokenSource.CreateLinkedTokenSource(closing.Token);
         activeSync = request;
         try
         {
-            using var cloud = new ICloud(active.Email, active.Password());
             var failures = new List<(string Target, Exception Error)>();
-            if (DateTime.UtcNow >= nextMetadataRefresh)
+            if (active != null)
             {
-                try
+                using var cloud = new ICloud(active.Email, active.Password());
+                if (DateTime.UtcNow >= nextMetadataRefresh)
                 {
-                    var discovered = await cloud.Discover(request.Token);
-                    request.Token.ThrowIfCancellationRequested();
-                    nextMetadataRefresh = DateTime.UtcNow.AddHours(1);
-                    var refreshed = active.Calendars.Select(old => discovered.FirstOrDefault(c => c.Url == old.Url) ?? old).ToList();
-                    if (account == active && !refreshed.SequenceEqual(active.Calendars))
+                    try
                     {
-                        active = active with { Calendars = refreshed };
-                        account = active;
-                        store.Set("account", JsonSerializer.Serialize(active));
-                        cacheDirty = true;
+                        var discovered = await cloud.Discover(request.Token);
+                        request.Token.ThrowIfCancellationRequested();
+                        nextMetadataRefresh = DateTime.UtcNow.AddHours(1);
+                        var refreshed = active.Calendars.Select(old => discovered.FirstOrDefault(c => c.Url == old.Url) ?? old).ToList();
+                        if (account == active && !refreshed.SequenceEqual(active.Calendars))
+                        {
+                            active = active with { Calendars = refreshed };
+                            account = active;
+                            store.Set("account", JsonSerializer.Serialize(active));
+                            cacheDirty = true;
+                        }
+                    }
+                    catch (Exception ex) when (!request.IsCancellationRequested)
+                    {
+                        failures.Add(("日历名称与颜色", ex));
                     }
                 }
-                catch (Exception ex) when (!request.IsCancellationRequested)
+                foreach (var calendar in active.Calendars)
                 {
-                    failures.Add(("日历名称与颜色", ex));
+                    request.Token.ThrowIfCancellationRequested();
+                    try { await cloud.Sync(store, active, calendar, request.Token); }
+                    catch (Exception ex) when (!request.IsCancellationRequested) { failures.Add((calendar.Name, ex)); }
                 }
             }
-            foreach (var calendar in active.Calendars)
+
+            if (subscriptions.Count > 0)
             {
-                request.Token.ThrowIfCancellationRequested();
-                try { await cloud.Sync(store, active, calendar, request.Token); }
-                catch (Exception ex) when (!request.IsCancellationRequested) { failures.Add((calendar.Name, ex)); }
+                var subFailures = await SyncSubscriptionsCoreAsync(forceSubscriptions, null, request.Token);
+                failures.AddRange(subFailures);
             }
+
             if (active == account)
             {
                 if (failures.Count == 0)
                 {
-                    syncText = "上次同步 " + DateTime.Now.ToString("HH:mm");
-                    syncDetail = "";
+                    if (active != null || forceSubscriptions || syncText == "等待同步" || syncText.StartsWith("同步失败"))
+                    {
+                        syncText = "上次同步 " + DateTime.Now.ToString("HH:mm");
+                        syncDetail = "";
+                    }
                 }
                 else
                 {
@@ -1375,7 +1586,7 @@ public sealed class MainWindow : Window
         }
         catch (Exception ex)
         {
-            if (active == account) (syncText, syncDetail) = FormatSyncFailure([("iCloud 账户", ex)]);
+            if (active == account) (syncText, syncDetail) = FormatSyncFailure([(active != null ? "iCloud 账户" : "日历订阅", ex)]);
         }
         finally
         {

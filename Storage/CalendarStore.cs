@@ -181,6 +181,13 @@ public sealed class CalendarStore : IDisposable
         Revision++;
     }
 
+    public void RemoveScope(string scope)
+    {
+        using var cmd = Command("DELETE FROM resources WHERE scope=$s", ("$s", scope));
+        cmd.ExecuteNonQuery();
+        Revision++;
+    }
+
     public void Apply(string scope, IEnumerable<Resource> changed, IEnumerable<string> removed, string token)
     {
         using var transaction = db.BeginTransaction();

@@ -45,6 +45,11 @@ internal sealed class SettingsHost
     public required Func<Window, bool> ConnectAccount { get; init; }
     public required Action DisconnectAccount { get; init; }
     public required Func<System.Threading.Tasks.Task> SyncNow { get; init; }
+    public Func<IReadOnlyList<CalendarSubscription>>? GetSubscriptions { get; init; }
+    public Func<Window, bool>? AddSubscription { get; init; }
+    public Func<Window, SubscriptionPreset, System.Threading.Tasks.Task<bool>>? QuickAddPreset { get; init; }
+    public Action<string>? RemoveSubscription { get; init; }
+    public Func<string?, System.Threading.Tasks.Task>? RefreshSubscriptions { get; init; }
     public required Action ResetAllPositions { get; init; }
     public required Action GoToday { get; init; }
     public required Func<string> GetDataFolder { get; init; }
@@ -940,7 +945,7 @@ internal sealed class SettingsWindow : Window
     {
         var page = new StackPanel();
         page.Children.Add(MakeText("iCloud 与日历", 18, "FgPrimaryBrush", FontWeights.SemiBold));
-        var intro = MakeText("管理 Apple iCloud 双向同步账户，并自由切换桌面显示的日历。", 12.5, "FgMutedBrush");
+        var intro = MakeText("管理 Apple iCloud 双向同步、节假日/ICS 日历订阅，并自由切换桌面显示的日历。", 12.5, "FgMutedBrush");
         intro.Margin = new Thickness(0, 3, 0, 14);
         page.Children.Add(intro);
 
@@ -1035,6 +1040,138 @@ internal sealed class SettingsWindow : Window
         }
         page.Children.Add(SectionCard(accStack));
 
+        // Calendar Subscriptions (Holidays / ICS / webcal)
+        page.Children.Add(MakeText("日历订阅（节假日 / ICS）", 12.5, "FgMutedBrush", FontWeights.SemiBold));
+        var subs = host.GetSubscriptions?.Invoke() ?? [];
+        var subStack = new StackPanel();
+        if (subs.Count == 0)
+        {
+            subStack.Children.Add(MakeText("尚未添加任何日历订阅", 14, "FgPrimaryBrush", FontWeights.SemiBold));
+            var subDesc = MakeText("支持一键订阅 Apple 官方节假日（含法定调休与二十四节气），或粘贴任意公开 .ics / webcal:// 日历链接。", 12, "FgMutedBrush");
+            subDesc.Margin = new Thickness(0, 4, 0, 12);
+            subStack.Children.Add(subDesc);
+        }
+        else
+        {
+            for (int i = 0; i < subs.Count; i++)
+            {
+                var sub = subs[i];
+                if (i > 0) subStack.Children.Add(Divider());
+                var row = new DockPanel();
+
+                var actionPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var subId = sub.Id;
+                var refreshOne = new Button
+                {
+                    Content = "刷新",
+                    Style = (Style)FindResource("ModernButton"),
+                    Padding = new Thickness(9, 4, 9, 4),
+                    MinHeight = 26,
+                    FontSize = 12,
+                    Margin = new Thickness(8, 0, 6, 0)
+                };
+                refreshOne.Click += async (_, _) =>
+                {
+                    refreshOne.IsEnabled = false;
+                    refreshOne.Content = "刷新中…";
+                    try { if (host.RefreshSubscriptions != null) await host.RefreshSubscriptions(subId); }
+                    finally { _ = Dispatcher.BeginInvoke(RenderActivePage); }
+                };
+                var removeBtn = new Button
+                {
+                    Content = "退订",
+                    Style = (Style)FindResource("DangerButton"),
+                    Padding = new Thickness(8, 4, 8, 4),
+                    MinHeight = 26,
+                    FontSize = 12
+                };
+                removeBtn.Click += (_, _) =>
+                {
+                    host.RemoveSubscription?.Invoke(subId);
+                    Dispatcher.BeginInvoke(RenderActivePage);
+                };
+                actionPanel.Children.Add(refreshOne);
+                actionPanel.Children.Add(removeBtn);
+                DockPanel.SetDock(actionPanel, Dock.Right);
+                row.Children.Add(actionPanel);
+
+                var infoCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                titleRow.Children.Add(Dialogs.SourceLabel(sub.Name, SubscriptionClient.NormalizeColor(sub.Color, sub.Url), isDark, maxTextWidth: 220));
+                if (sub.IsHoliday)
+                {
+                    var hTag = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(6, 1.5, 6, 1.5), Margin = new Thickness(6, 0, 0, 0) };
+                    hTag.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
+                    hTag.Child = MakeText("★ 节假日", 10.5, "AccentBrush", FontWeights.Medium);
+                    titleRow.Children.Add(hTag);
+                }
+                infoCol.Children.Add(titleRow);
+
+                string statusLine = !string.IsNullOrWhiteSpace(sub.LastError)
+                    ? "更新失败 · " + sub.LastError
+                    : sub.LastSyncedUtc is { } utc
+                        ? $"上次更新 {utc.ToLocalTime():MM-dd HH:mm} · 共 {sub.EventCount} 条日程"
+                        : "等待更新";
+                var statusTb = MakeText(statusLine, 11.5, string.IsNullOrWhiteSpace(sub.LastError) ? "FgMutedBrush" : "DangerBrush");
+                statusTb.Margin = new Thickness(16, 2, 0, 0);
+                statusTb.ToolTip = sub.Url;
+                infoCol.Children.Add(statusTb);
+
+                row.Children.Add(infoCol);
+                subStack.Children.Add(row);
+            }
+            subStack.Children.Add(Divider(new Thickness(0, 10, 0, 10)));
+        }
+
+        var subBtns = new StackPanel { Orientation = Orientation.Horizontal };
+        var cnPreset = SubscriptionPresets.BuiltIn[0];
+        bool hasCnHoliday = subs.Any(s => string.Equals(s.Url, cnPreset.Url, StringComparison.OrdinalIgnoreCase));
+        if (!hasCnHoliday && host.QuickAddPreset != null)
+        {
+            var quickCnBtn = new Button
+            {
+                Content = "+ 一键订阅中国大陆节假日",
+                Style = (Style)FindResource("PrimaryButton"),
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            quickCnBtn.Click += async (_, _) =>
+            {
+                quickCnBtn.IsEnabled = false;
+                quickCnBtn.Content = "订阅中…";
+                try { await host.QuickAddPreset(this, cnPreset); }
+                finally { _ = Dispatcher.BeginInvoke(RenderActivePage); }
+            };
+            subBtns.Children.Add(quickCnBtn);
+        }
+
+        var addSubBtn = new Button
+        {
+            Content = "+ 添加订阅…",
+            Style = (Style)FindResource(hasCnHoliday ? "PrimaryButton" : "ModernButton"),
+            Margin = new Thickness(0, 0, 8, 0)
+        };
+        addSubBtn.Click += (_, _) =>
+        {
+            if (host.AddSubscription?.Invoke(this) == true)
+                Dispatcher.BeginInvoke(RenderActivePage);
+        };
+        subBtns.Children.Add(addSubBtn);
+
+        if (subs.Count > 0 && host.RefreshSubscriptions != null)
+        {
+            var refreshAllSubs = new Button { Content = "全部刷新", Style = (Style)FindResource("ModernButton") };
+            refreshAllSubs.Click += async (_, _) =>
+            {
+                refreshAllSubs.IsEnabled = false;
+                refreshAllSubs.Content = "刷新中…";
+                try { await host.RefreshSubscriptions(null); }
+                finally { _ = Dispatcher.BeginInvoke(RenderActivePage); }
+            };
+            subBtns.Children.Add(refreshAllSubs);
+        }
+        subStack.Children.Add(subBtns);
+        page.Children.Add(SectionCard(subStack));
+
         page.Children.Add(MakeText("显示日历", 12.5, "FgMutedBrush", FontWeights.SemiBold));
         var calStack = new StackPanel();
         var sources = host.GetSources().ToList();
@@ -1057,11 +1194,11 @@ internal sealed class SettingsWindow : Window
 
             var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             left.Children.Add(Dialogs.SourceLabel(source.Name, source.Accent, isDark));
-            if (!source.Writable)
+            if (source.IsSubscription || !source.Writable)
             {
                 var tag = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(6, 1.5, 6, 1.5), Margin = new Thickness(8, 0, 0, 0) };
                 tag.SetResourceReference(Border.BackgroundProperty, "BgHoverBrush");
-                tag.Child = MakeText("只读", 11, "FgMutedBrush");
+                tag.Child = MakeText(source.IsSubscription ? "订阅" : "只读", 11, "FgMutedBrush");
                 left.Children.Add(tag);
             }
             row.Children.Add(left);

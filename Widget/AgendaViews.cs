@@ -151,26 +151,26 @@ public sealed partial class CalendarCard
         bool list = style == EventStyle.List;
         bool strip = style == EventStyle.Strip;
         var colors = Colors(ev, strip);
-        double titleSize = list ? 12.5 : strip ? 11.5 : 12;
-        double metaSize = list ? 12 : 11;
+        double titleSize = list ? 13.5 : strip ? 11.5 : 13;
+        double metaSize = list ? 13 : 12;
         bool includeTravel = showTravel && !ev.AllDay && ev.Travel > TimeSpan.Zero;
         bool includeLocation = showLocation && !ev.AllDay && !string.IsNullOrWhiteSpace(ev.Location);
 
         var content = new DockPanel
         {
-            Margin = list ? new Thickness(6, 5.5, 10, 5.5) : strip ? new Thickness(3, 1, 5, 1) : new Thickness(4, 3, 6, 3)
+            Margin = list ? new Thickness(6, 5, 10, 5) : strip ? new Thickness(3, 1, 5, 1) : new Thickness(4, 3, 6, 3)
         };
 
         if (ev.AllDay)
         {
-            Dock(content, Badge(ev.Holiday, colors.Accent, list ? 17 : 14), System.Windows.Controls.Dock.Left);
+            Dock(content, Badge(ev.Holiday, colors.Accent, list ? 18 : 15), System.Windows.Controls.Dock.Left);
             if (list)
             {
                 var when = Text(AllDayRange(ev), metaSize, colors.SubText);
                 when.Margin = new Thickness(8, 0, 0, 0);
                 Dock(content, when, System.Windows.Controls.Dock.Right);
             }
-            content.Children.Add(Text(ev.Title, titleSize, colors.Text, FontWeights.SemiBold));
+            content.Children.Add(Text(ev.Title, list ? titleSize : 12.5, colors.Text, FontWeights.SemiBold));
         }
         else
         {
@@ -189,17 +189,17 @@ public sealed partial class CalendarCard
                 {
                     var dep = Text((ev.Start - ev.Travel).ToString("HH:mm"), metaSize, colors.SubText);
                     dep.HorizontalAlignment = HorizontalAlignment.Right;
-                    TightLines(dep, 18.5);
+                    TightLines(dep, 18.2);
                     times.Children.Add(dep);
                 }
                 var startLabel = Text(ev.Start.ToString("HH:mm"), metaSize, colors.Text, FontWeights.Medium);
                 startLabel.HorizontalAlignment = HorizontalAlignment.Right;
-                TightLines(startLabel, 18.5);
+                TightLines(startLabel, 18.2);
                 times.Children.Add(startLabel);
 
                 var endLabel = Text(ev.End.ToString("HH:mm"), metaSize, colors.SubText);
                 endLabel.HorizontalAlignment = HorizontalAlignment.Right;
-                TightLines(endLabel, 18.5);
+                TightLines(endLabel, 18.2);
                 times.Children.Add(endLabel);
                 Dock(content, times, System.Windows.Controls.Dock.Right);
             }
@@ -210,13 +210,13 @@ public sealed partial class CalendarCard
                 var travel = Row();
                 if (list) travel.Children.Add(CarGlyph(colors.Accent));
                 var travelText = Text($"行程时间 {(int)ev.Travel.TotalMinutes} 分钟", metaSize, colors.SubText);
-                TightLines(travelText, list ? 18.5 : 15);
+                TightLines(travelText, list ? 18.2 : 15.5);
                 travel.Children.Add(travelText);
                 labels.Children.Add(travel);
             }
 
             var title = Text(ev.Title, titleSize, colors.Text, FontWeights.SemiBold);
-            TightLines(title, list ? 18.5 : 15.5);
+            TightLines(title, list ? 18.2 : 16);
             labels.Children.Add(title);
 
             if (includeLocation)
@@ -224,7 +224,7 @@ public sealed partial class CalendarCard
                 var locRow = Row();
                 if (list) locRow.Children.Add(PinGlyph(colors.SubText));
                 var locText = Text(ev.Location, metaSize, colors.SubText);
-                TightLines(locText, list ? 18.5 : 15);
+                TightLines(locText, list ? 18.2 : 15.5);
                 locRow.Children.Add(locText);
                 labels.Children.Add(locRow);
             }
@@ -232,13 +232,13 @@ public sealed partial class CalendarCard
             if (!list)
             {
                 var timeText = Text(ev.TimeRange, metaSize, colors.SubText);
-                TightLines(timeText, 15);
+                TightLines(timeText, 15.5);
                 labels.Children.Add(timeText);
             }
             content.Children.Add(labels);
         }
 
-        double corner = ev.AllDay ? (list ? 14 : 9.5) : (list ? 6 : 4.5);
+        double corner = ev.AllDay ? (list ? 14 : 10) : (list ? 6 : 4.5);
         var shape = new Border
         {
             Background = colors.Wash,
@@ -250,24 +250,24 @@ public sealed partial class CalendarCard
         if (list)
         {
             int rows = (includeTravel ? 1 : 0) + 1 + (includeLocation ? 1 : 0);
-            shape.MinHeight = ev.AllDay ? 29 : rows >= 3 ? 66 : 48;
+            shape.MinHeight = ev.AllDay ? 28 : rows >= 3 ? 65 : 48;
             content.VerticalAlignment = VerticalAlignment.Center;
         }
         else if (style == EventStyle.Summary)
         {
             int rows = (includeTravel ? 1 : 0) + 1 + (includeLocation ? 1 : 0) + 1;
-            shape.MinHeight = ev.AllDay ? 21 : rows >= 4 ? 66 : rows == 3 ? 51 : 36;
+            shape.MinHeight = ev.AllDay ? 22 : rows >= 4 ? 66 : rows == 3 ? 52 : 37;
         }
 
         string tooltip = ev.Source.Name + " · " + ev.Title + " · " + ev.TimeRange;
         if (!string.IsNullOrEmpty(ev.Location)) tooltip += " · " + ev.Location;
         var button = Tap(shape, tooltip, () => openEvent(ev), highlightBackground: false, radius: corner);
-        button.Margin = new Thickness(0, list ? 2.5 : 1.5, 0, list ? 2.5 : 1.5);
+        button.Margin = new Thickness(0, list ? 3 : 1.5, 0, list ? 3 : 1.5);
         if (dimmed) button.Opacity = 0.52;
         return button;
     }
 
-    private Button MoreIndicator(int count, Entry nextHidden, DateTime day, double leftInset = 5)
+    private Button MoreIndicator(int count, Entry nextHidden, DateTime day, double leftInset = 5, double fontSize = 12)
     {
         var accent = ResolveAccentBrush(nextHidden.Source.Accent);
         var row = Row();
@@ -276,12 +276,12 @@ public sealed partial class CalendarCard
         {
             Background = accent,
             Width = 2.5,
-            Height = 11.5,
+            Height = fontSize + 1,
             CornerRadius = new CornerRadius(1.25),
             Margin = new Thickness(0, 0, 5.5, 0),
             VerticalAlignment = VerticalAlignment.Center
         });
-        row.Children.Add(Text($"其他 {count} 个日程", 11, muted, FontWeights.Medium));
+        row.Children.Add(Text($"其他 {count} 个日程", fontSize, muted, FontWeights.Medium));
 
         var button = Tap(row, day.ToString("M月d日") + "的全部日程", () => openDay(day), radius: 4);
         button.Margin = new Thickness(0, 1, 0, 1);
@@ -308,12 +308,12 @@ public sealed partial class CalendarCard
 
     private static double EstimateSummaryTileHeight(Entry ev, bool showTravel, bool showLocation)
     {
-        if (ev.AllDay) return 21 + 3;
+        if (ev.AllDay) return 22 + 3;
         int rows = (showTravel && ev.Travel > TimeSpan.Zero ? 1 : 0)
                  + 1
                  + (showLocation && !string.IsNullOrWhiteSpace(ev.Location) ? 1 : 0)
                  + 1;
-        double minH = rows >= 4 ? 66 : rows == 3 ? 51 : 36;
+        double minH = rows >= 4 ? 66 : rows == 3 ? 52 : 37;
         return minH + 3;
     }
 
@@ -326,14 +326,15 @@ public sealed partial class CalendarCard
         var left = new DockPanel { Margin = new Thickness(0, 0, wide ? 10 : 0, 0), ClipToBounds = true };
         Dock(left, Tap(DateMark(), "今天的全部日程", () => openDay(now.Date), radius: 6));
 
-        var remaining = Day(now.Date).Where(e => e.AllDay || e.End > now).ToList();
-        const double contentHeight = 183 - 15 - 16 - 2; // 150px usable inside border + padding
+        var todayAll = Day(now.Date).ToList();
+        var remaining = todayAll.Where(e => e.AllDay || e.End > now).ToList();
+        double contentHeight = Sizes[(int)(wide ? Variant.Summary : Variant.Compact)].Height - Root.Padding.Top - Root.Padding.Bottom - 2;
         const double moreHeight = 18;
         int todayShownLeft = 0;
 
         if (remaining.Count == 0)
         {
-            var empty = Text("今天无日程", 14.5, muted);
+            var empty = Text(todayAll.Count > 0 ? "今天无其他日程" : "今天无日程", 14.5, muted);
             empty.VerticalAlignment = VerticalAlignment.Center;
             empty.Margin = new Thickness(1, 6, 0, 0);
             left.Children.Add(empty);
@@ -405,8 +406,8 @@ public sealed partial class CalendarCard
 
         if (wide)
         {
-            var right = new StackPanel { Margin = new Thickness(10, 1, 0, 0), ClipToBounds = true };
-            double budget = contentHeight - 1; // 149px
+            var right = new StackPanel { Margin = new Thickness(10, 0, 0, 0), ClipToBounds = true };
+            double budget = contentHeight; // 141px usable inside symmetric 20px top/bottom padding
             bool todayOverflowedRight = false;
 
             // Phase A (Today Priority): First render any remaining today events that didn't fit in left column.
@@ -433,14 +434,27 @@ public sealed partial class CalendarCard
                     var group = Day(day).ToList();
                     if (group.Count == 0) continue;
 
-                    double labelTop = firstFuture ? 0 : 7;
-                    double labelHeight = labelTop + 15 + 3;
+                    double labelTop = firstFuture ? 0 : 8;
+                    double labelHeight = labelTop + 14 + 3;
                     bool firstTravel = ShouldShowTravelRow(group[0], isCompactFuture: true);
                     double firstTileHeight = EstimateSummaryTileHeight(group[0], firstTravel, showLocation: false);
+                    double firstRequired = group.Count > 1 ? firstTileHeight + moreHeight : firstTileHeight;
 
-                    if (budget < labelHeight + firstTileHeight) break;
+                    if (budget < labelHeight + firstRequired)
+                    {
+                        // Match Apple iPadOS Summary: when there isn't enough room for the first event
+                        // plus its overflow indicator, collapse the entire day into "Date Header + 其他 N 个日程".
+                        if (budget >= labelHeight + moreHeight)
+                        {
+                            var collapseLabel = Text(DayName(day), 12, muted, FontWeights.Medium);
+                            collapseLabel.Margin = new Thickness(2, labelTop, 0, 3);
+                            right.Children.Add(collapseLabel);
+                            right.Children.Add(MoreIndicator(group.Count, group[0], day));
+                        }
+                        break;
+                    }
 
-                    var label = Text(DayName(day), 11, muted, FontWeights.Medium);
+                    var label = Text(DayName(day), 12, muted, FontWeights.Medium);
                     label.Margin = new Thickness(2, labelTop, 0, 3);
                     right.Children.Add(label);
                     budget -= labelHeight;
@@ -485,10 +499,7 @@ public sealed partial class CalendarCard
             bool hasMoreAfter = i < group.Count - 1;
 
             double required = hasMoreAfter && allowOverflowIndicator ? tileHeight + moreHeight : tileHeight;
-            if (shown > 0 && budget < required)
-                break;
-
-            if (shown == 0 && budget < tileHeight)
+            if (budget < required)
                 break;
 
             container.Children.Add(EventTile(ev, EventStyle.Summary, showTravel, showLocation));
@@ -497,7 +508,7 @@ public sealed partial class CalendarCard
         }
 
         int hiddenCount = group.Count - shown;
-        if (allowOverflowIndicator && hiddenCount > 0 && shown > 0 && budget >= moreHeight - 2)
+        if (allowOverflowIndicator && hiddenCount > 0 && budget >= moreHeight - 2)
         {
             container.Children.Add(MoreIndicator(hiddenCount, group[shown], day));
             budget -= moreHeight;
@@ -508,16 +519,16 @@ public sealed partial class CalendarCard
 
     private static double EstimateListTileHeight(Entry ev, bool showTravel, bool showLocation)
     {
-        if (ev.AllDay) return 29 + 5;
+        if (ev.AllDay) return 28 + 6;
         int rows = (showTravel && ev.Travel > TimeSpan.Zero ? 1 : 0)
                  + 1
                  + (showLocation && !string.IsNullOrWhiteSpace(ev.Location) ? 1 : 0);
-        return (rows >= 3 ? 66 : 48) + 5;
+        return (rows >= 3 ? 65 : 48) + 6;
     }
 
     private void Agenda()
     {
-        double pageHeight = Sizes[(int)Variant.Agenda].Height - Root.Padding.Top - Root.Padding.Bottom - 2;
+        double pageHeight = Sizes[(int)Variant.Agenda].Height - Root.Padding.Top - Root.Padding.Bottom - 2; // 355px
         var scroll = new StackPanel();
         var firstPage = new StackPanel { MinHeight = pageHeight };
         scroll.Children.Add(firstPage);
@@ -525,43 +536,37 @@ public sealed partial class CalendarCard
         double used = 0;
         bool onFirstPage = true;
         int groups = 0;
-        const double dividerHeight = 20;
-        const double moreHeight = 19;
+        const double sectionGap = 17;
+        const double moreHeight = 20;
 
         foreach (var day in FutureGroups().Prepend(now.Date))
         {
             bool today = day == now.Date;
             // Match Apple Calendar Agenda: today only lists all-day + upcoming/ongoing events.
+            var todayAll = today ? Day(day).ToList() : null;
             var items = today
-                ? Day(day).Where(e => e.AllDay || e.End > now).ToList()
+                ? todayAll!.Where(e => e.AllDay || e.End > now).ToList()
                 : Day(day).ToList();
 
-            double divH = groups > 0 ? dividerHeight : 0;
-            double captionHeight = (today ? 1 : 0) + 18 + 6;
+            double gapH = groups > 0 ? sectionGap : 0;
+            double captionHeight = 18 + 5;
             double firstItemHeight = items.Count == 0
-                ? 34
+                ? 36
                 : EstimateListTileHeight(items[0], ShouldShowTravelRow(items[0], false), true);
 
             if (onFirstPage && groups > 0)
             {
                 double remainingSpace = pageHeight - used;
-                if (remainingSpace < divH + captionHeight + firstItemHeight)
+                if (remainingSpace < gapH + captionHeight + firstItemHeight)
                 {
-                    // If there isn't room for a full event card, check if we can show "Date Header + 其他 N 个日程"
-                    // cleanly on the first page (matching Apple 1126 Agenda), while placing full items in scroll below.
-                    if (items.Count > 0 && remainingSpace >= divH + captionHeight + moreHeight)
+                    // If there isn't room for a full event card, show "Date Header + 其他 N 个日程"
+                    // cleanly on the first page, while placing full items in scroll below.
+                    if (items.Count > 0 && remainingSpace >= gapH + captionHeight + moreHeight)
                     {
-                        firstPage.Children.Add(new Border
-                        {
-                            Height = 0.7,
-                            Background = rule,
-                            Opacity = 0.65,
-                            Margin = new Thickness(0, 9, 0, 9)
-                        });
-                        var summaryCap = Caption(DayName(day), Dates.LunarDate(day), 13, false);
-                        summaryCap.Margin = new Thickness(0, 0, 0, 5);
+                        var summaryCap = Caption(DayName(day), Dates.LunarDate(day), 14, false);
+                        summaryCap.Margin = new Thickness(0, sectionGap, 0, 5);
                         firstPage.Children.Add(summaryCap);
-                        firstPage.Children.Add(MoreIndicator(items.Count, items[0], day, leftInset: 2));
+                        firstPage.Children.Add(MoreIndicator(items.Count, items[0], day, leftInset: 2, fontSize: 12.5));
                     }
                     onFirstPage = false;
                 }
@@ -569,29 +574,17 @@ public sealed partial class CalendarCard
 
             if (onFirstPage)
             {
-                if (groups > 0)
-                {
-                    firstPage.Children.Add(new Border
-                    {
-                        Height = 0.7,
-                        Background = rule,
-                        Opacity = 0.65,
-                        Margin = new Thickness(0, 9, 0, 9)
-                    });
-                    used += divH;
-                }
-
-                var caption = Caption(today ? day.ToString("M月d日 dddd", Dates.Chinese) : DayName(day), Dates.LunarDate(day), 13, today);
-                caption.Margin = new Thickness(0, today ? 1 : 0, 0, 6);
+                var caption = Caption(today ? day.ToString("M月d日 dddd", Dates.Chinese) : DayName(day), Dates.LunarDate(day), 14, today);
+                caption.Margin = new Thickness(0, groups > 0 ? sectionGap : 0, 0, 5);
                 firstPage.Children.Add(caption);
-                used += captionHeight;
+                used += gapH + captionHeight;
 
                 if (items.Count == 0)
                 {
-                    var empty = Text("今天无日程", 14.5, muted);
-                    empty.Margin = new Thickness(0, 8, 0, 6);
+                    var empty = Text(todayAll is { Count: > 0 } ? "今天无其他日程" : "今天无日程", 15.5, muted);
+                    empty.Margin = new Thickness(0, 12, 0, 4);
                     firstPage.Children.Add(empty);
-                    used += 34;
+                    used += 36;
                 }
                 else
                 {
@@ -601,11 +594,13 @@ public sealed partial class CalendarCard
                         var ev = items[i];
                         bool showTravel = ShouldShowTravelRow(ev, isCompactFuture: false);
                         double itemH = EstimateListTileHeight(ev, showTravel, true);
-                        bool hasMore = i < items.Count - 1;
-                        if (shown > 0 && used + (hasMore ? itemH + moreHeight : itemH) > pageHeight)
+                        if (shown > 0 && used + itemH > pageHeight)
                         {
-                            firstPage.Children.Add(MoreIndicator(items.Count - shown, items[shown], day, leftInset: 2));
-                            used += moreHeight;
+                            if (pageHeight - used >= moreHeight)
+                            {
+                                firstPage.Children.Add(MoreIndicator(items.Count - shown, items[shown], day, leftInset: 2, fontSize: 12.5));
+                                used += moreHeight;
+                            }
                             onFirstPage = false;
                             break;
                         }
@@ -618,15 +613,8 @@ public sealed partial class CalendarCard
             else
             {
                 // Subsequent pages inside the ScrollViewer render full groups
-                scroll.Children.Add(new Border
-                {
-                    Height = 0.7,
-                    Background = rule,
-                    Opacity = 0.65,
-                    Margin = new Thickness(0, 9, 0, 9)
-                });
-                var caption = Caption(DayName(day), Dates.LunarDate(day), 13, false);
-                caption.Margin = new Thickness(0, 0, 0, 6);
+                var caption = Caption(DayName(day), Dates.LunarDate(day), 14, false);
+                caption.Margin = new Thickness(0, sectionGap, 0, 5);
                 scroll.Children.Add(caption);
                 foreach (var ev in items)
                 {

@@ -775,4 +775,182 @@ internal static class Dialogs
         window.ShowDialog();
         return result;
     }
+
+    internal sealed record SubscriptionChoice(CalendarSubscription Subscription, string Ics);
+
+    public static SubscriptionChoice? AddSubscription(Window owner, IReadOnlyCollection<string> existingUrls, bool dark = false)
+    {
+        var panel = new StackPanel();
+        var window = Shell(owner, "添加日历订阅", 450, panel, dark);
+
+        var intro = Label("支持订阅公开的 .ics 或 webcal:// 链接（如节假日、学校课表、赛事日程），本地自动缓存并定时刷新。", 12, "FgMutedBrush");
+        intro.Margin = new Thickness(2, 0, 2, 12);
+        panel.Children.Add(intro);
+
+        var normalizedExisting = existingUrls
+            .Select(u => { try { return SubscriptionClient.NormalizeUrl(u); } catch { return u.Trim(); } })
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        string selectedColor = SubscriptionPresets.SwatchColors[0];
+        var urlBox = new TextBox { Margin = new Thickness(0, 5, 0, 10) };
+        var nameBox = new TextBox { Margin = new Thickness(0, 5, 0, 10) };
+        var holidaySwitch = new CheckBox
+        {
+            Content = "按节假日样式显示（展示 ★ 节假日图标）",
+            IsChecked = true,
+            Style = (Style)window.FindResource("SwitchCheckBox"),
+            Margin = new Thickness(0, 4, 0, 0)
+        };
+
+        var swatchBorders = new List<(string Hex, Border Frame)>();
+        void SelectColor(string hex)
+        {
+            selectedColor = hex;
+            foreach (var (h, frame) in swatchBorders)
+                frame.BorderThickness = new Thickness(string.Equals(h, hex, StringComparison.OrdinalIgnoreCase) ? 2 : 0);
+        }
+
+        // Preset holiday chips
+        var presetStack = new StackPanel();
+        presetStack.Children.Add(Label("常用官方节假日预设（点击填入）", 12, "FgMutedBrush", FontWeights.Medium));
+        var presetWrap = new WrapPanel { Margin = new Thickness(0, 7, 0, 0) };
+        foreach (var preset in SubscriptionPresets.BuiltIn)
+        {
+            bool exists = normalizedExisting.Contains(SubscriptionClient.NormalizeUrl(preset.Url));
+            var chip = new Button
+            {
+                Content = exists ? preset.Name + "（已订阅）" : preset.Name,
+                Style = (Style)window.FindResource("ModernButton"),
+                Padding = new Thickness(10, 4, 10, 4),
+                MinHeight = 26,
+                FontSize = 12,
+                Margin = new Thickness(0, 0, 6, 6),
+                IsEnabled = !exists,
+                ToolTip = preset.Description
+            };
+            var captured = preset;
+            chip.Click += (_, _) =>
+            {
+                urlBox.Text = captured.Url;
+                nameBox.Text = captured.Name;
+                holidaySwitch.IsChecked = captured.IsHoliday;
+                SelectColor(captured.Color);
+            };
+            presetWrap.Children.Add(chip);
+        }
+        presetStack.Children.Add(presetWrap);
+        panel.Children.Add(Card(window, presetStack, new Thickness(14, 10, 14, 6)));
+
+        // Form fields
+        var formStack = new StackPanel();
+        formStack.Children.Add(Label("订阅链接（https:// 或 webcal://）", 12, "FgMutedBrush", FontWeights.Medium));
+        formStack.Children.Add(urlBox);
+
+        formStack.Children.Add(Label("日历名称（留空则自动读取日历内名称）", 12, "FgMutedBrush", FontWeights.Medium));
+        formStack.Children.Add(nameBox);
+
+        formStack.Children.Add(Label("日历颜色", 12, "FgMutedBrush", FontWeights.Medium));
+        var swatchRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 8) };
+        foreach (string hex in SubscriptionPresets.SwatchColors)
+        {
+            var dot = new Ellipse { Width = 18, Height = 18, Fill = ResolveDotBrush(hex, dark) };
+            var frame = new Border
+            {
+                Width = 26,
+                Height = 26,
+                CornerRadius = new CornerRadius(13),
+                BorderBrush = (Brush)window.FindResource("FgPrimaryBrush"),
+                BorderThickness = new Thickness(0),
+                Background = Brushes.Transparent,
+                Margin = new Thickness(0, 0, 6, 0),
+                Cursor = Cursors.Hand,
+                Child = dot
+            };
+            string capturedHex = hex;
+            frame.MouseLeftButtonUp += (_, _) => SelectColor(capturedHex);
+            swatchBorders.Add((hex, frame));
+            swatchRow.Children.Add(frame);
+        }
+        SelectColor(selectedColor);
+        formStack.Children.Add(swatchRow);
+        formStack.Children.Add(holidaySwitch);
+        panel.Children.Add(Card(window, formStack, new Thickness(14, 12, 14, 12)));
+
+        var feedback = Label("可点击上方节假日预设，或粘贴任意 .ics 订阅链接。", 12.5, "FgMutedBrush");
+        feedback.Margin = new Thickness(2, 0, 2, 12);
+        panel.Children.Add(feedback);
+
+        using var cancel = new CancellationTokenSource();
+        SubscriptionChoice? result = null;
+
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        bar.Children.Add(ActionButton(window, "取消", window.Close, "ModernButton"));
+        var subscribeBtn = ActionButton(window, "验证并订阅", () => { }, "PrimaryButton");
+        bar.Children.Add(subscribeBtn);
+        panel.Children.Add(bar);
+
+        async System.Threading.Tasks.Task Submit()
+        {
+            string normalizedUrl;
+            try
+            {
+                normalizedUrl = SubscriptionClient.NormalizeUrl(urlBox.Text);
+            }
+            catch (Exception ex)
+            {
+                feedback.Text = ex.Message;
+                return;
+            }
+            if (normalizedExisting.Contains(normalizedUrl))
+            {
+                feedback.Text = "该日历订阅已存在，无需重复添加。";
+                return;
+            }
+
+            urlBox.IsEnabled = nameBox.IsEnabled = holidaySwitch.IsEnabled = subscribeBtn.IsEnabled = false;
+            subscribeBtn.Content = "验证中…";
+            feedback.Text = "正在获取并解析 .ics 日历数据…";
+            try
+            {
+                var fetched = await SubscriptionClient.FetchAsync(normalizedUrl, ct: cancel.Token);
+                if (cancel.IsCancellationRequested) return;
+                string title = nameBox.Text.Trim();
+                if (string.IsNullOrEmpty(title))
+                    title = !string.IsNullOrWhiteSpace(fetched.DetectedName)
+                        ? fetched.DetectedName
+                        : new Uri(normalizedUrl).Host;
+                string color = selectedColor;
+                var sub = new CalendarSubscription(
+                    Id: SubscriptionClient.MakeId(normalizedUrl),
+                    Name: title,
+                    Url: normalizedUrl,
+                    Color: color,
+                    IsHoliday: holidaySwitch.IsChecked == true,
+                    RefreshMinutes: 360,
+                    Etag: fetched.Etag,
+                    LastModified: fetched.LastModified,
+                    LastSyncedUtc: DateTime.UtcNow,
+                    EventCount: fetched.EventCount,
+                    LastError: "");
+                result = new SubscriptionChoice(sub, fetched.Ics);
+                window.DialogResult = true;
+            }
+            catch (Exception ex) when (!cancel.IsCancellationRequested)
+            {
+                feedback.Text = "订阅失败 · " + ex.Message;
+            }
+            catch (OperationCanceledException) { }
+            finally
+            {
+                urlBox.IsEnabled = nameBox.IsEnabled = holidaySwitch.IsEnabled = subscribeBtn.IsEnabled = true;
+                subscribeBtn.Content = "验证并订阅";
+            }
+        }
+
+        subscribeBtn.Click += async (_, _) => await Submit();
+        urlBox.KeyDown += async (_, e) => { if (e.Key == Key.Enter) await Submit(); };
+        window.Closed += (_, _) => cancel.Cancel();
+        window.ShowDialog();
+        return result;
+    }
 }

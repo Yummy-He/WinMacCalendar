@@ -95,10 +95,11 @@ internal static partial class Program
             if (Directory.Exists(dstDir)) Directory.Delete(dstDir, true);
         }
 
-        // Run today-first, evening overflow, and afternoon elastic timeline logic checks
+        // Run today-first, evening overflow, afternoon elastic timeline, and Dec 5 holiday parity checks
         CheckEveningScenario(outDir);
         CheckMiddayTodayFirstScenario(outDir);
         CheckAfternoonElasticTimelineScenario(outDir);
+        CheckDec5HolidayParityScenario();
 
         if (outDir != null)
         {
@@ -284,6 +285,67 @@ internal static partial class Program
             SaveVisual(wk, wkSize, Path.Combine(outDir, "week-1559.png"));
             SaveVisual(st, stSize, Path.Combine(outDir, "short-1559.png"));
         }
+    }
+
+    private static void CheckDec5HolidayParityScenario()
+    {
+        // Mirrors Apple iPadOS 2026-12-05 23:38 comparison (with & without holiday):
+        // Today had an earlier ended event -> "今天无其他日程";
+        // Dec 7 has optional holiday + 1 course; Dec 10 has 3 courses.
+        var day = new DateTime(2026, 12, 5);
+        var nowTime = day.AddHours(23).AddMinutes(38);
+        var work = new CalendarSource("work", "工作", "#000000", false);
+        var holidaySrc = new CalendarSource("sub:cn", "中国大陆节假日", "#F29323", false, IsSubscription: true, IsHoliday: true);
+
+        var baseItems = new List<Entry>
+        {
+            new(new Resource("", ""), "上午例会", day.AddHours(9), day.AddHours(10), false, false) { Source = work },
+            new(new Resource("", ""), "核心课程一", day.AddDays(2).AddHours(13).AddMinutes(30), day.AddDays(2).AddHours(16).AddMinutes(15),
+                false, false, TimeSpan.FromMinutes(15), false, "教学楼 420") { Source = work },
+            new(new Resource("", ""), "核心课程二", day.AddDays(5).AddHours(8).AddMinutes(55), day.AddDays(5).AddHours(11).AddMinutes(40),
+                false, false, TimeSpan.FromMinutes(15), false, "一楼报告厅") { Source = work },
+            new(new Resource("", ""), "核心课程三", day.AddDays(5).AddHours(13).AddMinutes(30), day.AddDays(5).AddHours(15).AddMinutes(10),
+                false, false, TimeSpan.FromMinutes(15), false, "阶梯教室十阶") { Source = work },
+            new(new Resource("", ""), "核心课程四", day.AddDays(5).AddHours(19).AddMinutes(45), day.AddDays(5).AddHours(21).AddMinutes(30),
+                false, false, TimeSpan.FromMinutes(15), false, "阶梯教室九阶") { Source = work }
+        };
+        var withHoliday = new List<Entry>(baseItems)
+        {
+            new(new Resource("", ""), "大雪", day.AddDays(2), day.AddDays(3), true, false, Holiday: true) { Source = holidaySrc }
+        };
+
+        var sumSize = CalendarCard.Sizes[(int)Variant.Summary];
+        var agSize = CalendarCard.Sizes[(int)Variant.Agenda];
+
+        // 1) WITH holiday: Summary collapses Dec 10 into "其他 3 个日程" instead of dropping overflow indicator.
+        var sumWithHol = new CalendarCard(Variant.Summary, day, nowTime, withHoliday, _ => { }, _ => { }, _ => { }, () => { }, false).Root;
+        sumWithHol.Measure(sumSize); sumWithHol.Arrange(new Rect(sumSize)); sumWithHol.UpdateLayout();
+        var sumHolTexts = Tree(sumWithHol).OfType<TextBlock>().Select(t => t.Text).ToList();
+        Check(sumHolTexts.Contains("今天无其他日程"), "当天已有已结束日程时应显示 今天无其他日程");
+        Check(sumHolTexts.Contains("大雪") && sumHolTexts.Contains("核心课程一"), "双栏摘要应显示 12月7日 节假日与课程");
+        Check(sumHolTexts.Contains("其他 3 个日程") && !sumHolTexts.Contains("核心课程二"),
+            "双栏摘要 12月10日 空间放不下首条+溢出条时，应整体折叠为 其他 3 个日程");
+
+        // 2) WITHOUT holiday: Summary shows Dec 10 first event + "其他 2 个日程"; Agenda fits BOTH Dec 10 first & second cards.
+        var sumNoHol = new CalendarCard(Variant.Summary, day, nowTime, baseItems, _ => { }, _ => { }, _ => { }, () => { }, false).Root;
+        sumNoHol.Measure(sumSize); sumNoHol.Arrange(new Rect(sumSize)); sumNoHol.UpdateLayout();
+        var sumNoHolTexts = Tree(sumNoHol).OfType<TextBlock>().Select(t => t.Text).ToList();
+        Check(sumNoHolTexts.Contains("核心课程二") && sumNoHolTexts.Contains("其他 2 个日程"),
+            "无节假日时双栏摘要应展示 12月10日 首条 + 其他 2 个日程");
+
+        var agNoHol = new CalendarCard(Variant.Agenda, day, nowTime, baseItems, _ => { }, _ => { }, _ => { }, () => { }, false).Root;
+        agNoHol.Measure(agSize); agNoHol.Arrange(new Rect(agSize)); agNoHol.UpdateLayout();
+        var agNoHolTexts = Tree(agNoHol).OfType<TextBlock>().Select(t => t.Text).ToList();
+        Check(agNoHolTexts.Contains("今天无其他日程"), "日程列表当天已全部结束应显示 今天无其他日程");
+        Check(agNoHolTexts.Contains("核心课程二") && agNoHolTexts.Contains("核心课程三"),
+            "无节假日时日程列表应充分利用首屏空间展示 12月10日 前两条完整卡片");
+
+        // 3) WITH holiday: Agenda shows holiday + Dec 7 + Dec 10 first card + "其他 2 个日程".
+        var agWithHol = new CalendarCard(Variant.Agenda, day, nowTime, withHoliday, _ => { }, _ => { }, _ => { }, () => { }, false).Root;
+        agWithHol.Measure(agSize); agWithHol.Arrange(new Rect(agSize)); agWithHol.UpdateLayout();
+        var agHolTexts = Tree(agWithHol).OfType<TextBlock>().Select(t => t.Text).ToList();
+        Check(agHolTexts.Contains("大雪") && agHolTexts.Contains("核心课程二") && agHolTexts.Contains("其他 2 个日程"),
+            "有节假日时日程列表应展示 大雪 + 12月10日 首条 + 其他 2 个日程");
     }
 
     private static void RenderMonthComparison(string outDir)

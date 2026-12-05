@@ -101,9 +101,13 @@ public sealed partial class CalendarCard
             BorderBrush = borderBrush,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(24),
-            Padding = variant == Variant.Month
-                ? (detailedLunar ? new Thickness(11, 12, 11, 10) : new Thickness(13, 14, 13, 12))
-                : new Thickness(18, 15, 18, 16),
+            Padding = variant switch
+            {
+                Variant.Month => detailedLunar ? new Thickness(11, 12, 11, 10) : new Thickness(13, 14, 13, 12),
+                Variant.Summary => new Thickness(20, 20, 20, 18),
+                Variant.Agenda => new Thickness(20, 22, 20, 16),
+                _ => new Thickness(18, 15, 18, 16)
+            },
             Child = surface
         };
         TextOptions.SetTextFormattingMode(Root, TextFormattingMode.Ideal);

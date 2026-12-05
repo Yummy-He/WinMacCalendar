@@ -127,7 +127,9 @@ public static class Events
             if (occurrence.Source is not CalendarEvent ev || string.Equals(ev.Status, "CANCELLED", StringComparison.OrdinalIgnoreCase)) continue;
             var period = occurrence.Period;
             var start = Local(period.StartTime);
-            var end = period.EffectiveEndTime is { } finish ? Local(finish) : start;
+            bool allDay = !period.StartTime.HasTime;
+            var end = period.EffectiveEndTime is { } finish ? Local(finish) : (allDay ? start.AddDays(1) : start);
+            if (allDay && end <= start) end = start.AddDays(1);
             if (start >= to || (end <= from && start < from)) continue;
             bool editable = cal.Events.Count == 1 && !ev.Properties.Any(p => p.Name is "RRULE" or "RDATE" or "RECURRENCE-ID")
                 && ev.Attendees.Count == 0 && ev.Organizer is null;
@@ -140,15 +142,25 @@ public static class Events
                 catch (OverflowException) { }
             }
             if (travel < TimeSpan.Zero || travel > TimeSpan.FromDays(1)) travel = TimeSpan.Zero;
-            bool holiday = ev.Categories.Any(c => string.Equals(c, "HOLIDAY", StringComparison.OrdinalIgnoreCase));
+            bool holiday = ev.Categories.Any(IsHolidayCategory)
+                || ev.Properties.Any(p => string.Equals(p.Name, "X-APPLE-SPECIAL-DAY", StringComparison.OrdinalIgnoreCase));
             string location = ev.Location?.Trim() ?? "";
             string description = ev.Description?.Trim() ?? "";
             string recurrence = DescribeRecurrence(ev);
-            result.Add(new(file, ev.Summary ?? "无标题日程", start, end, !period.StartTime.HasTime, editable,
+            result.Add(new(file, ev.Summary ?? "无标题日程", start, end, allDay, editable,
                 travel, holiday, location, description, recurrence));
         }
         return result;
     }
+
+    private static bool IsHolidayCategory(string category) =>
+        category.Contains("HOLIDAY", StringComparison.OrdinalIgnoreCase)
+        || category.Contains("节假日", StringComparison.Ordinal)
+        || category.Contains("節慶", StringComparison.Ordinal)
+        || category.Contains("节庆", StringComparison.Ordinal)
+        || category.Contains("节日", StringComparison.Ordinal)
+        || category.Contains("節日", StringComparison.Ordinal)
+        || category.Contains("祝日", StringComparison.Ordinal);
 
     public static string Write(Resource? existing, string title, DateTime start, DateTime end, bool allDay,
         string? location = null, string? description = null)
