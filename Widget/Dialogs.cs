@@ -218,37 +218,41 @@ internal static class Dialogs
         return grid;
     }
 
-    private static string FormatInspectorDate(Entry ev)
+    private static string FormatInspectorDate(Entry ev, bool showLunar = true)
     {
         if (ev.AllDay)
         {
             var last = ev.End.Date.AddDays(-1);
             if (last <= ev.Start.Date)
-                return $"{ev.Start:yyyy年M月d日 dddd} · {Dates.LunarDate(ev.Start)}";
+                return showLunar
+                    ? $"{ev.Start:yyyy年M月d日 dddd} · {Dates.LunarDate(ev.Start)}"
+                    : $"{ev.Start:yyyy年M月d日 dddd}";
             return $"{ev.Start:yyyy年M月d日} 至 {last:M月d日}";
         }
         if (ev.Start.Date == ev.End.Date)
-            return $"{ev.Start:yyyy年M月d日 dddd} · {Dates.LunarDate(ev.Start)}";
+            return showLunar
+                ? $"{ev.Start:yyyy年M月d日 dddd} · {Dates.LunarDate(ev.Start)}"
+                : $"{ev.Start:yyyy年M月d日 dddd}";
         return $"{ev.Start:M月d日 HH:mm} – {ev.End:M月d日 HH:mm}";
     }
 
-    public static Edit? Event(Window owner, DateTime day, Entry? ev, IReadOnlyList<CalendarSource> destinations, bool dark = false)
+    public static Edit? Event(Window owner, DateTime day, Entry? ev, IReadOnlyList<CalendarSource> destinations, bool dark = false, bool showLunar = true)
     {
         bool canWrite = ev == null ? destinations.Count > 0 : ev.Editable && ev.Source.Writable;
         if (ev != null && !canWrite)
         {
-            ShowReadOnlyEvent(owner, ev, dark);
+            ShowReadOnlyEvent(owner, ev, dark, showLunar);
             return null;
         }
         return ShowEditableEvent(owner, day, ev, destinations, dark);
     }
 
-    private static void ShowReadOnlyEvent(Window owner, Entry ev, bool dark)
+    private static void ShowReadOnlyEvent(Window owner, Entry ev, bool dark, bool showLunar = true)
     {
-        BuildReadOnlyEventWindow(owner, ev, dark).ShowDialog();
+        BuildReadOnlyEventWindow(owner, ev, dark, showLunar).ShowDialog();
     }
 
-    internal static Window BuildReadOnlyEventWindow(Window owner, Entry ev, bool dark)
+    internal static Window BuildReadOnlyEventWindow(Window owner, Entry ev, bool dark, bool showLunar = true)
     {
         var panel = new StackPanel();
         var window = Shell(owner, "日程详情", 386, panel, dark);
@@ -286,7 +290,7 @@ internal static class Dialogs
 
         // Details card
         var details = new StackPanel();
-        var dateLine = FormatInspectorDate(ev);
+        var dateLine = FormatInspectorDate(ev, showLunar);
         string? timeSub = ev.AllDay
             ? "全天日程"
             : ev.Start.Date == ev.End.Date
@@ -521,7 +525,7 @@ internal static class Dialogs
         return result;
     }
 
-    public static void Day(Window owner, DateTime date, IReadOnlyList<Entry> events, bool writable, Action<Entry?> select, bool dark = false)
+    public static void Day(Window owner, DateTime date, IReadOnlyList<Entry> events, bool writable, Action<Entry?> select, bool dark = false, bool showLunar = true)
     {
         var panel = new StackPanel();
         var window = Shell(owner, date.ToString("M月d日 dddd", Dates.Chinese), 380, panel, dark);
@@ -536,9 +540,12 @@ internal static class Dialogs
 
         var titleStack = new StackPanel();
         titleStack.Children.Add(Label(date.ToString("M月d日 dddd", Dates.Chinese), 17, "FgPrimaryBrush", FontWeights.SemiBold));
-        var lunar = Label(Dates.LunarDate(date), 12.5, "FgMutedBrush");
-        lunar.Margin = new Thickness(0, 2, 0, 0);
-        titleStack.Children.Add(lunar);
+        if (showLunar)
+        {
+            var lunar = Label(Dates.LunarDate(date), 12.5, "FgMutedBrush");
+            lunar.Margin = new Thickness(0, 2, 0, 0);
+            titleStack.Children.Add(lunar);
+        }
         header.Children.Add(titleStack);
         panel.Children.Add(header);
 

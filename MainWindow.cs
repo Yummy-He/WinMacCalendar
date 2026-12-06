@@ -40,6 +40,7 @@ public sealed class MainWindow : Window
     private ThemePreference themePreference;
     private TravelDisplayMode travelMode;
     private bool monthDots;
+    private bool showLunar = true;
     private bool uniformScale = true;
     private bool snapToGrid = true;
     private double globalScale = 1.0;
@@ -81,6 +82,7 @@ public sealed class MainWindow : Window
         if (!Enum.TryParse(store.Get("travelMode"), out travelMode) || !Enum.IsDefined(travelMode))
             travelMode = TravelDisplayMode.TodayOnly;
         monthDots = store.Get("monthDots") == "1";
+        showLunar = store.Get("showLunar") != "0";
         uniformScale = store.Get("uniformScale") != "0";
         snapToGrid = store.Get("snapToGrid") != "0";
         if (double.TryParse(store.Get("globalScale"), CultureInfo.InvariantCulture, out var gs) && double.IsFinite(gs))
@@ -623,7 +625,8 @@ public sealed class MainWindow : Window
             cfg.DetailedLunar,
             travelMode,
             cardOpacity,
-            monthDots).Root;
+            monthDots,
+            showLunar).Root;
 
         double scale = EffectiveScale(cfg);
         var baseSize = cfg.BaseSize;
@@ -981,6 +984,13 @@ public sealed class MainWindow : Window
                 store.Set("monthDots", on ? "1" : "0");
                 RenderAll();
             },
+            GetShowLunar = () => showLunar,
+            SetShowLunar = on =>
+            {
+                showLunar = on;
+                store.Set("showLunar", on ? "1" : "0");
+                RenderAll();
+            },
             GetOpacity = () => cardOpacity,
             SetOpacity = val =>
             {
@@ -1069,6 +1079,7 @@ public sealed class MainWindow : Window
                 if (!Enum.TryParse(store.Get("travelMode"), out travelMode) || !Enum.IsDefined(travelMode))
                     travelMode = TravelDisplayMode.TodayOnly;
                 monthDots = store.Get("monthDots") == "1";
+                showLunar = store.Get("showLunar") != "0";
                 uniformScale = store.Get("uniformScale") != "0";
                 snapToGrid = store.Get("snapToGrid") != "0";
                 if (double.TryParse(store.Get("globalScale"), CultureInfo.InvariantCulture, out var gs) && double.IsFinite(gs))
@@ -1180,7 +1191,8 @@ public sealed class MainWindow : Window
                 entries.Where(e => e.On(date)).OrderByDescending(e => e.AllDay).ThenBy(e => e.Start).ToList(),
                 Writable,
                 e => { edit = true; selected = e; },
-                IsDark);
+                IsDark,
+                showLunar);
         }
         finally
         {
@@ -1197,7 +1209,7 @@ public sealed class MainWindow : Window
         try
         {
             var destinations = Visible.Where(s => s.Writable).ToList();
-            var change = Dialogs.Event(this, day, ev, destinations, IsDark);
+            var change = Dialogs.Event(this, day, ev, destinations, IsDark, showLunar);
             if (change == null) return;
             var source = ev?.Source ?? change.Destination!;
             if (!source.Writable) return;

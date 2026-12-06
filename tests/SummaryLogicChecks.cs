@@ -100,6 +100,7 @@ internal static partial class Program
         CheckMiddayTodayFirstScenario(outDir);
         CheckAfternoonElasticTimelineScenario(outDir);
         CheckDec5HolidayParityScenario();
+        CheckGlobalLunarOffScenario();
 
         if (outDir != null)
         {
@@ -378,6 +379,61 @@ internal static partial class Program
               courseTipBlocks.Any(t => t.Text == "13:30 – 16:15 · 13:15 出发（行程 15 分钟）") &&
               courseTipBlocks.Any(t => t.Text == "教学楼 420"),
             "日程悬停提示应按「日历·标题 / 时间与行程 / 地点」分行展示");
+    }
+
+    private static void CheckGlobalLunarOffScenario()
+    {
+        var day = new DateTime(2026, 12, 6);
+        var nowTime = day.AddHours(14).AddMinutes(28);
+        var work = new CalendarSource("work", "工作", "#000000", false);
+        var items = new List<Entry>
+        {
+            new(new Resource("", ""), "核心课程一", day.AddDays(1).AddHours(13).AddMinutes(30), day.AddDays(1).AddHours(16).AddMinutes(15),
+                false, false, TimeSpan.FromMinutes(15), false, "教学楼 420") { Source = work },
+            new(new Resource("", ""), "核心课程二", day.AddDays(4).AddHours(8).AddMinutes(55), day.AddDays(4).AddHours(11).AddMinutes(40),
+                false, false) { Source = work }
+        };
+
+        // 1) BigDate: "2026年12月" + vertical red "星期日", no lunar "十月廿八"
+        var dateCard = new CalendarCard(Variant.Date, day, nowTime, items, _ => { }, _ => { }, _ => { }, () => { }, false, showLunar: false).Root;
+        var dateSize = CalendarCard.Sizes[(int)Variant.Date];
+        dateCard.Measure(dateSize); dateCard.Arrange(new Rect(dateSize)); dateCard.UpdateLayout();
+        var dateTexts = Tree(dateCard).OfType<TextBlock>().Select(t => t.Text).ToList();
+        Check(dateTexts.Contains("2026年12月") && !dateTexts.Contains("周日"), "关闭农历时大号日期顶部应显示 2026年12月");
+        Check(Tree(dateCard).OfType<StackPanel>().Any(sp => AutomationProperties.GetName(sp) == "星期日"),
+            "关闭农历时大号日期右侧竖排应显示 星期日");
+
+        // 2) Month (even with detailedLunar=true): "十二月", no lunar date, no red underline under 12/9 (冬月初一)
+        var monthCard = new CalendarCard(Variant.Month, day, nowTime, items, _ => { }, _ => { }, _ => { }, () => { }, false, detailedLunar: true, showLunar: false).Root;
+        var monthSize = CalendarCard.Sizes[(int)Variant.Month];
+        monthCard.Measure(monthSize); monthCard.Arrange(new Rect(monthSize)); monthCard.UpdateLayout();
+        var monthTexts = Tree(monthCard).OfType<TextBlock>().Select(t => t.Text).ToList();
+        Check(monthTexts.Contains("十二月") && !monthTexts.Any(t => t.Contains("十月") || t.Contains("初一") || t.Contains("廿")),
+            "关闭农历时月历顶部应显示中文月份 十二月 且不显示任何农历文字");
+        Check(!Tree(monthCard).OfType<Border>().Any(b => Math.Abs(b.Width - 11.5) < 0.01),
+            "关闭农历时月历初一下方不应出现红线");
+
+        // 3) Compact / Summary / ShortTimeline / Week: DateMark omits lunar glyphs ("廿"/"八") and keeps "周"/"日"
+        foreach (var v in new[] { Variant.Compact, Variant.Summary, Variant.ShortTimeline, Variant.Week })
+        {
+            var c = new CalendarCard(v, day, nowTime, items, _ => { }, _ => { }, _ => { }, () => { }, false, showLunar: false).Root;
+            var s = CalendarCard.Sizes[(int)v];
+            c.Measure(s); c.Arrange(new Rect(s)); c.UpdateLayout();
+            var dmBtn = Tree(c).OfType<Button>().Single(b => AutomationProperties.GetName(b) == "今天的全部日程");
+            var dmTexts = Tree(dmBtn).OfType<TextBlock>().Select(t => t.Text).ToList();
+            Check(dmTexts.Contains("6") && dmTexts.Contains("周") && dmTexts.Contains("日") && !dmTexts.Contains("廿") && !dmTexts.Contains("八"),
+                $"关闭农历时 {v} 日期角标应仅显示 6 | 周日，不含农历");
+        }
+
+        // 4) Agenda: section captions omit lunar strings
+        var ag = new CalendarCard(Variant.Agenda, day, nowTime, items, _ => { }, _ => { }, _ => { }, () => { }, false, showLunar: false).Root;
+        var agSize = CalendarCard.Sizes[(int)Variant.Agenda];
+        ag.Measure(agSize); ag.Arrange(new Rect(agSize)); ag.UpdateLayout();
+        var agTexts = Tree(ag).OfType<TextBlock>().Select(t => t.Text).ToList();
+        Check(agTexts.Contains("12月6日 星期日") && agTexts.Contains("明天") && agTexts.Contains("12月10日 星期四"),
+            "关闭农历时日程列表应保留公历分组标题");
+        Check(!agTexts.Any(t => t.Contains("十月") || t.Contains("冬月") || t.Contains("廿") || t.Contains("初")),
+            "关闭农历时日程列表不应显示农历文字");
     }
 
     private static void RenderMonthComparison(string outDir)

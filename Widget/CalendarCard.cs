@@ -56,6 +56,7 @@ public sealed partial class CalendarCard
     private readonly Action<Entry> openEvent;
     private readonly TravelDisplayMode travelMode;
     private readonly bool showMonthDots;
+    private readonly bool showLunar;
     private readonly DockPanel body = new();
     public readonly Border Root;
 
@@ -72,7 +73,8 @@ public sealed partial class CalendarCard
         bool detailedLunar = false,
         TravelDisplayMode travelMode = TravelDisplayMode.TodayOnly,
         double opacity = 1.0,
-        bool showMonthDots = false)
+        bool showMonthDots = false,
+        bool showLunar = true)
     {
         this.now = now;
         this.entries = entries;
@@ -80,7 +82,9 @@ public sealed partial class CalendarCard
         this.openEvent = openEvent;
         this.travelMode = travelMode;
         this.showMonthDots = showMonthDots;
+        this.showLunar = showLunar;
         night = dark ?? Palette.Dark;
+        bool effectiveDetailedLunar = showLunar && detailedLunar;
 
         byte surfaceAlpha = (byte)Math.Round(Math.Clamp(opacity, 0.65, 1.0) * 255);
         paper = Palette.Alpha(night ? "#242426" : "#FFFFFF", surfaceAlpha);
@@ -103,7 +107,7 @@ public sealed partial class CalendarCard
             CornerRadius = new CornerRadius(24),
             Padding = variant switch
             {
-                Variant.Month => detailedLunar ? new Thickness(11, 12, 11, 10) : new Thickness(13, 14, 13, 12),
+                Variant.Month => effectiveDetailedLunar ? new Thickness(11, 12, 11, 10) : new Thickness(13, 14, 13, 12),
                 Variant.Summary => new Thickness(20, 20, 20, 18),
                 Variant.Agenda => new Thickness(20, 22, 20, 16),
                 _ => new Thickness(18, 15, 18, 16)
@@ -115,7 +119,7 @@ public sealed partial class CalendarCard
 
         switch (variant)
         {
-            case Variant.Month: Month(month, detailedLunar); break;
+            case Variant.Month: Month(month, effectiveDetailedLunar); break;
             case Variant.Date: BigDate(); break;
             case Variant.Compact: Summary(false); break;
             case Variant.Summary: Summary(true); break;
@@ -278,15 +282,18 @@ public sealed partial class CalendarCard
     {
         var row = Row();
         row.Children.Add(Text(title, size, current ? red : muted, current ? FontWeights.SemiBold : FontWeights.Medium));
-        row.Children.Add(new Border
+        if (showLunar && !string.IsNullOrEmpty(lunar))
         {
-            Width = 0.75,
-            Height = size * 0.9,
-            Background = rule,
-            Margin = new Thickness(5, 0, 5, 0),
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        row.Children.Add(Text(lunar, size, muted));
+            row.Children.Add(new Border
+            {
+                Width = 0.75,
+                Height = size * 0.9,
+                Background = rule,
+                Margin = new Thickness(5, 0, 5, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            row.Children.Add(Text(lunar, size, muted));
+        }
         return row;
     }
 
@@ -294,7 +301,9 @@ public sealed partial class CalendarCard
     {
         var first = new DateTime(month.Year, month.Month, 1);
         var anchor = month.Year == now.Year && month.Month == now.Month ? now : first;
-        var caption = Caption(month.ToString("M月"), Dates.LunarDate(anchor), detail ? 10.5 : 11, true);
+        var caption = showLunar
+            ? Caption(month.ToString("M月"), Dates.LunarDate(anchor), detail ? 10.5 : 11, true)
+            : Caption(Dates.ChineseMonthName(month.Month), "", 11, true);
         caption.Margin = new Thickness(detail ? 3 : 4, 0, 0, 0);
         Dock(body, caption);
 
@@ -358,7 +367,7 @@ public sealed partial class CalendarCard
                 var circle = new Grid { Width = circleSize, Height = circleSize, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
                 if (today) circle.Children.Add(new Ellipse { Fill = red });
                 circle.Children.Add(num);
-                if (ld == "初一" && !today)
+                if (showLunar && ld == "初一" && !today)
                 {
                     bool lunarNewYear = lm == "正月";
                     double lineHeight = lunarNewYear ? 2.4 : 1.2;
@@ -387,7 +396,8 @@ public sealed partial class CalendarCard
             }
 
             string names = string.Join("、", calendars.Select(s => s.Name));
-            var button = Tap(cell, date.ToString("M月d日") + " " + Dates.LunarDate(date) + (calendars.Count > 0 ? " · " + names : ""), () => openDay(date), radius: 5);
+            string lunarSuffix = showLunar ? " " + Dates.LunarDate(date) : "";
+            var button = Tap(cell, date.ToString("M月d日") + lunarSuffix + (calendars.Count > 0 ? " · " + names : ""), () => openDay(date), radius: 5);
             button.Opacity = date.Month == month.Month ? 1 : 0.36;
             grid.Children.Add(button);
         }
@@ -409,7 +419,10 @@ public sealed partial class CalendarCard
         row.Children.Add(num);
 
         var (_, day) = Dates.Parts(now);
-        foreach (var (s, brush) in new[] { (day, muted), (Dates.Weekday(now), red) })
+        (string Text, Brush Brush)[] sideCols = showLunar
+            ? [(day, muted), (Dates.Weekday(now), red)]
+            : [(Dates.Weekday(now), red)];
+        foreach (var (s, brush) in sideCols)
         {
             var glyphs = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             foreach (char c in s)
@@ -437,8 +450,15 @@ public sealed partial class CalendarCard
         var group = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var heading = Row();
         heading.HorizontalAlignment = HorizontalAlignment.Center;
-        heading.Children.Add(Text(Dates.Weekday(now), 21, red, FontWeights.SemiBold));
-        heading.Children.Add(Text(" " + now.ToString("M月"), 21, muted, FontWeights.SemiBold));
+        if (showLunar)
+        {
+            heading.Children.Add(Text(Dates.Weekday(now), 21, red, FontWeights.SemiBold));
+            heading.Children.Add(Text(" " + now.ToString("M月"), 21, muted, FontWeights.SemiBold));
+        }
+        else
+        {
+            heading.Children.Add(Text(now.ToString("yyyy年M月"), 19, muted, FontWeights.SemiBold));
+        }
         group.Children.Add(heading);
 
         var line = Row();
@@ -466,28 +486,29 @@ public sealed partial class CalendarCard
         line.Height = 86;
         line.Children.Add(digits);
 
-        // Render vertical lunar glyphs as smooth vector geometry (matching the numeral) so
+        // Render vertical side glyphs as smooth vector geometry (matching the numeral) so
         // unhinted PingFang SC characters like "廿" never get uneven DirectWrite pixel-snapping.
-        string lunarText = Dates.LunarDate(now);
-        bool longLunar = lunarText.Length > 4;
-        double glyphSize = longLunar ? 14.5 : 17.5;
-        double step = longLunar ? 14.5 : 18.0;
-        var lunarTypeface = new Typeface(WidgetFonts.Text, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
-        var lunarCol = new StackPanel
+        string sideText = showLunar ? Dates.LunarDate(now) : now.ToString("dddd", Dates.Chinese);
+        Brush sideFill = showLunar ? ink : red;
+        bool longLunar = showLunar && sideText.Length > 4;
+        double glyphSize = showLunar ? (longLunar ? 14.5 : 17.5) : 20.5;
+        double step = showLunar ? (longLunar ? 14.5 : 18.0) : 23.0;
+        var sideTypeface = new Typeface(WidgetFonts.Text, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+        var sideCol = new StackPanel
         {
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(now.Day < 10 ? 7 : 5, 0, 0, 0),
+            Margin = new Thickness(now.Day < 10 ? (showLunar ? 7 : 8) : (showLunar ? 5 : 6), 0, 0, 0),
             RenderTransform = new TranslateTransform(0, -5.5)
         };
-        AutomationProperties.SetName(lunarCol, lunarText);
-        foreach (char c in lunarText)
+        AutomationProperties.SetName(sideCol, sideText);
+        foreach (char c in sideText)
         {
-            var ft = new FormattedText(c.ToString(), Dates.Chinese, FlowDirection.LeftToRight, lunarTypeface, glyphSize, ink, 1);
+            var ft = new FormattedText(c.ToString(), Dates.Chinese, FlowDirection.LeftToRight, sideTypeface, glyphSize, sideFill, 1);
             var cell = new Grid { Width = glyphSize, Height = step };
-            cell.Children.Add(new Path { Data = ft.BuildGeometry(new Point(0, 0)), Fill = ink });
-            lunarCol.Children.Add(cell);
+            cell.Children.Add(new Path { Data = ft.BuildGeometry(new Point(0, 0)), Fill = sideFill });
+            sideCol.Children.Add(cell);
         }
-        line.Children.Add(lunarCol);
+        line.Children.Add(sideCol);
         group.Children.Add(line);
         body.Children.Add(group);
     }

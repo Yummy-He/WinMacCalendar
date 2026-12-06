@@ -185,7 +185,10 @@ public sealed partial class CalendarCard
         {
             var day = next[i];
             var label = Text(wide ? day.ToString("dddd", Dates.Chinese) : "明天", 11.5, muted, FontWeights.Medium);
-            var heading = Tap(label, day.ToString("M月d日") + " " + Dates.LunarDate(day) + "的全部日程", () => openDay(day), radius: 4, horizontalAlignment: HorizontalAlignment.Left);
+            string dayTip = showLunar
+                ? day.ToString("M月d日") + " " + Dates.LunarDate(day) + "的全部日程"
+                : day.ToString("M月d日") + "的全部日程";
+            var heading = Tap(label, dayTip, () => openDay(day), radius: 4, horizontalAlignment: HorizontalAlignment.Left);
             heading.Margin = new Thickness(0, wide ? 2 : 1, 0, wide && hasAllDay ? 6 : 4);
             int column = 1 + 2 * i;
             Grid.SetColumn(heading, column);

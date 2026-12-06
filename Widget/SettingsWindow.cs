@@ -34,6 +34,8 @@ internal sealed class SettingsHost
     public required Action<TravelDisplayMode> SetTravelMode { get; init; }
     public required Func<bool> GetMonthDots { get; init; }
     public required Action<bool> SetMonthDots { get; init; }
+    public Func<bool>? GetShowLunar { get; init; }
+    public Action<bool>? SetShowLunar { get; init; }
     public required Func<double> GetOpacity { get; init; }
     public required Action<double> SetOpacity { get; init; }
     public required Func<Account?> GetAccount { get; init; }
@@ -706,14 +708,19 @@ internal sealed class SettingsWindow : Window
         if (w.Variant == Variant.Month)
         {
             stack.Children.Add(Divider(new Thickness(0, 9, 0, 8)));
+            bool globalLunar = host.GetShowLunar?.Invoke() ?? true;
             var lunarSwitch = new CheckBox
             {
                 IsChecked = w.DetailedLunar,
+                IsEnabled = globalLunar,
                 Style = (Style)FindResource("SwitchCheckBox")
             };
             lunarSwitch.Checked += (_, _) => host.UpdateWidget(id, item => item.DetailedLunar = true, true);
             lunarSwitch.Unchecked += (_, _) => host.UpdateWidget(id, item => item.DetailedLunar = false, true);
-            stack.Children.Add(SettingRow("逐日显示农历", "展开此月历每天格子的农历日数", lunarSwitch));
+            string lunarDesc = globalLunar
+                ? "展开此月历每天格子的农历日数"
+                : "需先在「外观与显示」中开启全局农历显示";
+            stack.Children.Add(SettingRow("逐日显示农历", lunarDesc, lunarSwitch));
         }
 
         void RefreshLive(WidgetInstance cur)
@@ -799,6 +806,16 @@ internal sealed class SettingsWindow : Window
         opacityPanel.Children.Add(opacitySlider);
         opacityPanel.Children.Add(opacityLabel);
         prefStack.Children.Add(SettingRow("卡片不透明度", "调节桌面日历背景的通透程度", opacityPanel));
+        prefStack.Children.Add(Divider());
+
+        var globalLunarSwitch = new CheckBox
+        {
+            IsChecked = host.GetShowLunar?.Invoke() ?? true,
+            Style = (Style)FindResource("SwitchCheckBox")
+        };
+        globalLunarSwitch.Checked += (_, _) => host.SetShowLunar?.Invoke(true);
+        globalLunarSwitch.Unchecked += (_, _) => host.SetShowLunar?.Invoke(false);
+        prefStack.Children.Add(SettingRow("显示农历", "控制所有小组件与日程弹窗的农历信息，关闭后切换为公历样式", globalLunarSwitch));
         prefStack.Children.Add(Divider());
 
         var dotsSwitch = new CheckBox

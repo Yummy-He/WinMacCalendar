@@ -6,8 +6,10 @@ public static class Dates
 {
     private static readonly ChineseLunisolarCalendar Lunar = new();
     private static readonly string[] Months = ["正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "冬", "腊"];
+    private static readonly string[] SolarMonths = ["一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月"];
     private const string Digits = "一二三四五六七八九十";
     public static readonly CultureInfo Chinese = CultureInfo.GetCultureInfo("zh-CN");
+    public static string ChineseMonthName(int month) => SolarMonths[Math.Clamp(month, 1, 12) - 1];
     public static (string Month, string Day) Parts(DateTime date)
     {
         if (date < Lunar.MinSupportedDateTime || date > Lunar.MaxSupportedDateTime) return ("", "");
