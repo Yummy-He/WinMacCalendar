@@ -101,6 +101,7 @@ internal static partial class Program
         CheckAfternoonElasticTimelineScenario(outDir);
         CheckDec5HolidayParityScenario();
         CheckGlobalLunarOffScenario();
+        CheckMultiAllDayCollapseScenario();
 
         if (outDir != null)
         {
@@ -434,6 +435,82 @@ internal static partial class Program
             "关闭农历时日程列表应保留公历分组标题");
         Check(!agTexts.Any(t => t.Contains("十月") || t.Contains("冬月") || t.Contains("廿") || t.Contains("初")),
             "关闭农历时日程列表不应显示农历文字");
+    }
+
+    private static void CheckMultiAllDayCollapseScenario()
+    {
+        var day = new DateTime(2026, 12, 6);
+        var nowTime = day.AddHours(18).AddMinutes(34);
+        var courseSrc = new CalendarSource("course", "课程", "#000000", false);
+        var holidaySrc = new CalendarSource("sub:cn", "中国大陆节假日", "#F29323", false, IsSubscription: true, IsHoliday: true);
+        var blueSrc = new CalendarSource("blue", "个人", "#3296F5", true);
+        var navySrc = new CalendarSource("navy", "工作", "#2D4BA0", true);
+
+        var course = new Entry(new Resource("", ""), "核心课程一", day.AddDays(1).AddHours(13).AddMinutes(30), day.AddDays(1).AddHours(16).AddMinutes(15),
+            false, false, TimeSpan.FromMinutes(15), false, "教学楼 420") { Source = courseSrc };
+        var daxue = new Entry(new Resource("", ""), "大雪", day.AddDays(1), day.AddDays(2), true, false, Holiday: true) { Source = holidaySrc };
+        var test1 = new Entry(new Resource("", ""), "test", day.AddDays(1), day.AddDays(3), true, true) { Source = blueSrc };
+        var test2 = new Entry(new Resource("", ""), "test2", day.AddDays(1), day.AddDays(4), true, true) { Source = navySrc };
+        var test3 = new Entry(new Resource("", ""), "test3", day, day.AddDays(3), true, true) { Source = courseSrc };
+
+        static List<TextBlock> RenderTexts(Variant v, DateTime d, DateTime n, List<Entry> evs, out Border root)
+        {
+            var sz = CalendarCard.Sizes[(int)v];
+            root = new CalendarCard(v, d, n, evs, _ => { }, _ => { }, _ => { }, () => { }, false).Root;
+            root.Measure(sz); root.Arrange(new Rect(sz)); root.UpdateLayout();
+            return Tree(root).OfType<TextBlock>().ToList();
+        }
+
+        // Case 1: Tomorrow has 2 all-day (大雪 + test); Dec 8 has 1 all-day (test).
+        var twoAllDay = new List<Entry> { daxue, test1, course };
+        var cmp2 = RenderTexts(Variant.Compact, day, nowTime, twoAllDay, out _).Select(t => t.Text).ToList();
+        Check(cmp2.Contains("明天") && cmp2.Contains("2个全天日程") && cmp2.Contains("核心课程一"),
+            "今日无日程且明天有 2 个全天日程时，紧凑摘要应展示 明天 + 2个全天日程 + 定时日程");
+
+        var sum2 = RenderTexts(Variant.Summary, day, nowTime, twoAllDay, out _).Select(t => t.Text).ToList();
+        Check(sum2.Contains("2个全天日程") && sum2.Contains("test") && !sum2.Contains("大雪"),
+            "双栏摘要 2 个全天日程应折叠为 2个全天日程，1 个全天日程独立显示");
+
+        var wk2 = RenderTexts(Variant.Week, day, nowTime, twoAllDay, out _).Select(t => t.Text).ToList();
+        Check(wk2.Contains("2个全天日程") && wk2.Contains("test") && !wk2.Contains("+1"),
+            "四日时间线 2 个全天日程应折叠为 2个全天日程（而非 +1）");
+
+        var ag2 = RenderTexts(Variant.Agenda, day, nowTime, twoAllDay, out _).Select(t => t.Text).ToList();
+        Check(ag2.Contains("大雪") && ag2.Contains("test") && !ag2.Contains("2个全天日程"),
+            "日程列表 2 个全天日程应各自独立展开，不折叠");
+
+        // Case 2: Tomorrow has 3 all-day (大雪 + test + test2); Dec 8 has 2 all-day (test + test2); Dec 9 has 1 all-day (test2).
+        var threeAllDay = new List<Entry> { daxue, test1, test2, course };
+        var ag3 = RenderTexts(Variant.Agenda, day, nowTime, threeAllDay, out _).Select(t => t.Text).ToList();
+        Check(ag3.Contains("3个全天日程") && !ag3.Contains("大雪") && ag3.Contains("test") && ag3.Contains("test2"),
+            "日程列表 3 个全天日程应折叠为 3个全天日程，同页 12月8日 的 2 个全天日程仍各自展开");
+
+        // Case 3: Today has 1 all-day (test3); Tomorrow has 4 all-day + 1 timed; Dec 8 has 3 all-day; Dec 9 has 1 all-day.
+        var fourAllDay = new List<Entry> { test3, daxue, test1, test2, course };
+        var cmp4 = RenderTexts(Variant.Compact, day, nowTime, fourAllDay, out _).Select(t => t.Text).ToList();
+        Check(cmp4.Contains("明天") && cmp4.Contains("4个全天日程") && cmp4.Contains("核心课程一"),
+            "今日仅有全天日程且明天有日程时，紧凑摘要应顺延展示 明天 + 4个全天日程");
+
+        var sum4 = RenderTexts(Variant.Summary, day, nowTime, fourAllDay, out _).Select(t => t.Text).ToList();
+        Check(sum4.Contains("test3") && sum4.Contains("4个全天日程") && sum4.Contains("3个全天日程"),
+            "双栏摘要左栏展示今日单个全天日程，右栏将 4/3 个全天日程分别折叠");
+
+        var ag4 = RenderTexts(Variant.Agenda, day, nowTime, fourAllDay, out var ag4Root).Select(t => t.Text).ToList();
+        Check(ag4.Contains("test3") && ag4.Contains("4个全天日程") && ag4.Contains("3个全天日程") && ag4.Contains("test2"),
+            "日程列表应按 1 展开 / 4 折叠 / 3 折叠 / 1 展开 精确渲染");
+
+        // Verify 4-all-day collapsed button caps overlapping badges at 3 and exposes all 4 titles in ToolTip.
+        var btn4 = Tree(ag4Root).OfType<Button>().Single(b => AutomationProperties.GetName(b).Contains("4个全天日程"));
+        var tipTexts = new List<string>();
+        void CollectLogical(object? node)
+        {
+            if (node is TextBlock tb) tipTexts.Add(tb.Text);
+            if (node is DependencyObject dep)
+                foreach (var child in LogicalTreeHelper.GetChildren(dep)) CollectLogical(child);
+        }
+        CollectLogical(((ToolTip)btn4.ToolTip).Content);
+        Check(tipTexts.Contains("test3") && tipTexts.Contains("大雪") && tipTexts.Contains("test") && tipTexts.Contains("test2"),
+            "「4个全天日程」悬停提示应完整列出全部 4 条全天日程");
     }
 
     private static void RenderMonthComparison(string outDir)

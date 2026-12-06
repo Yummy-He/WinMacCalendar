@@ -246,15 +246,9 @@ public sealed partial class CalendarCard
 
     private FrameworkElement AllDayStrip(DateTime date, List<Entry> events)
     {
+        if (events.Count >= 2)
+            return AllDaySummaryTile(date, events, EventStyle.Strip);
         var strip = new DockPanel { Height = 21 };
-        if (events.Count > 1)
-        {
-            var extraAllDay = events.Skip(1).ToList();
-            var tip = BuildEventsListToolTip($"{date:M月d日} · 其他 {extraAllDay.Count} 个全天日程", extraAllDay);
-            var more = Tap(Text("+" + extraAllDay.Count, 10.5, muted, FontWeights.Medium), "查看全天日程", () => openDay(date), radius: 4, tooltip: tip);
-            more.Margin = new Thickness(3, 0, 0, 0);
-            Dock(strip, more, System.Windows.Controls.Dock.Right);
-        }
         strip.Children.Add(EventTile(events[0], EventStyle.Strip, showTravel: false));
         return strip;
     }
