@@ -428,6 +428,20 @@ internal static partial class Program
             Check(origin.Y>=0 && origin.Y+day.ActualHeight<=size.Height, "末日完整可见");
             day.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Check(selected==last, "可选中当月最后一天");
+            if (!detailed && date == new DateTime(2027, 2, 1))
+            {
+                // 2027-02-06 is 正月初一 -> underline must be 2x thick (2.4px vs 1.2px)
+                var cny = buttons.Single(b => AutomationProperties.GetName(b).StartsWith("2月6日 正月初一"));
+                var cnyLine = Tree(cny).OfType<Border>().Single(b => Math.Abs(b.Width - 11.5) < 0.01);
+                Check(Math.Abs(cnyLine.Height - 2.4) < 0.01, $"正月初一红线应为两倍粗 2.4px，实际 {cnyLine.Height}");
+            }
+            if (!detailed && date == new DateTime(2026, 3, 31))
+            {
+                // 2026-03-19 is 二月初一 -> normal underline 1.2px
+                var normalFirst = buttons.Single(b => AutomationProperties.GetName(b).StartsWith("3月19日 二月初一"));
+                var normalLine = Tree(normalFirst).OfType<Border>().Single(b => Math.Abs(b.Width - 11.5) < 0.01);
+                Check(Math.Abs(normalLine.Height - 1.2) < 0.01, $"普通初一红线应为 1.2px，实际 {normalLine.Height}");
+            }
         }
     }
     private static void RenderChecks(List<Entry> entries, string? preview, bool dark = false)

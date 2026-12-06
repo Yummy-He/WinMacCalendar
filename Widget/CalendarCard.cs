@@ -348,14 +348,16 @@ public sealed partial class CalendarCard
                 circle.Children.Add(num);
                 if (ld == "初一" && !today)
                 {
+                    bool lunarNewYear = lm == "正月";
+                    double lineHeight = lunarNewYear ? 2.4 : 1.2;
                     circle.Children.Add(new Border
                     {
                         Background = red,
-                        Height = 1.2,
+                        Height = lineHeight,
                         Width = 11.5,
-                        CornerRadius = new CornerRadius(0.6),
+                        CornerRadius = new CornerRadius(lineHeight / 2),
                         VerticalAlignment = VerticalAlignment.Bottom,
-                        Margin = new Thickness(0, 0, 0, 0.5)
+                        Margin = new Thickness(0, 0, 0, lunarNewYear ? 0 : 0.5)
                     });
                 }
                 cell.Children.Add(circle);
