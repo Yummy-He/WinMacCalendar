@@ -23,6 +23,8 @@ internal sealed class SettingsHost
     public required Func<bool> GetSnapToGrid { get; init; }
     public required Action<bool> SetSnapToGrid { get; init; }
     public required Func<WidgetInstance, (int Col, int Row)> GetGridCell { get; init; }
+    public Func<string>? GetGridAnchorId { get; init; }
+    public Action<string>? SetGridAnchorId { get; init; }
     public required Func<double> GetGridStepPixels { get; init; }
     public required Func<double> GetGridGapPixels { get; init; }
     public required Action<string> SnapWidgetToGrid { get; init; }
@@ -67,6 +69,7 @@ internal sealed class SettingsWindow : Window
     private int activeTab;
     private bool isDark;
     private bool updatingLiveFields;
+    private string renderedAnchorId = "";
     private Variant newWidgetVariant = Variant.Summary;
 
     private static readonly (string Title, string Subtitle)[] VariantMeta =
@@ -116,7 +119,8 @@ internal sealed class SettingsWindow : Window
         Dispatcher.BeginInvoke(() =>
         {
             var list = host.GetWidgets();
-            if (list.Count != liveCardUpdaters.Count || list.Any(w => !liveCardUpdaters.ContainsKey(w.Id)))
+            string curAnchor = ResolveAnchorId(list);
+            if (list.Count != liveCardUpdaters.Count || list.Any(w => !liveCardUpdaters.ContainsKey(w.Id)) || curAnchor != renderedAnchorId)
             {
                 RenderActivePage();
                 return;
@@ -177,6 +181,8 @@ internal sealed class SettingsWindow : Window
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Padding = new Thickness(24, 18, 24, 22),
+            Focusable = false,
+            FocusVisualStyle = null,
             Content = pageHost
         };
         Grid.SetColumn(scroll, 1);
@@ -365,11 +371,24 @@ internal sealed class SettingsWindow : Window
         return btn;
     }
 
+    private string ResolveAnchorId(IReadOnlyList<WidgetInstance> list)
+    {
+        if (list.Count == 0) return "";
+        string id = host.GetGridAnchorId?.Invoke() ?? "";
+        return list.Any(w => w.Id == id) ? id : list[0].Id;
+    }
+
     // ==================== Tab 0: 小组件与布局 ====================
     private UIElement BuildWidgetsPage()
     {
         var page = new StackPanel();
         var list = host.GetWidgets();
+        string anchorId = ResolveAnchorId(list);
+        renderedAnchorId = anchorId;
+        int anchorIndex = 0;
+        for (int i = 0; i < list.Count; i++)
+            if (list[i].Id == anchorId) { anchorIndex = i; break; }
+        int anchorNum = anchorIndex + 1;
         bool uniform = host.GetUniformScale();
         double globalScale = host.GetGlobalScale();
 
@@ -466,9 +485,28 @@ internal sealed class SettingsWindow : Window
         };
         snapRight.Children.Add(snapSwitch);
         string gridDesc = snap
-            ? $"以 #1 为原点建立 Apple 网格（步距 {(int)host.GetGridStepPixels()} px，间距 {(int)host.GetGridGapPixels()} px），拖动松手自动吸附，缩放自动保持对齐"
+            ? $"以 #{anchorNum} 为原点建立 Apple 网格（步距 {(int)host.GetGridStepPixels()} px，间距 {(int)host.GetGridGapPixels()} px），拖动松手自动吸附，缩放自动保持对齐"
             : "关闭后可在桌面任意像素位置自由拖动摆放";
-        scaleStack.Children.Add(SettingRow("对齐到网格（以 #1 为基准）", gridDesc, snapRight));
+        scaleStack.Children.Add(SettingRow($"对齐到网格（以 #{anchorNum} 为基准）", gridDesc, snapRight));
+
+        if (list.Count > 1 && host.SetGridAnchorId != null)
+        {
+            scaleStack.Children.Add(Divider());
+            var anchorPicker = new ComboBox { Width = 148, MinHeight = 30, FontSize = 12.5 };
+            for (int i = 0; i < list.Count; i++)
+                anchorPicker.Items.Add(new ComboBoxItem { Content = $"#{i + 1} {CalendarCard.Names[(int)list[i].Variant]}", Tag = list[i].Id });
+            anchorPicker.SelectedIndex = anchorIndex;
+            anchorPicker.SelectionChanged += (_, _) =>
+            {
+                if (updatingLiveFields) return;
+                if (anchorPicker.SelectedItem is ComboBoxItem { Tag: string chosenId } && chosenId != anchorId)
+                {
+                    host.SetGridAnchorId(chosenId);
+                    Dispatcher.BeginInvoke(RenderActivePage);
+                }
+            };
+            scaleStack.Children.Add(SettingRow("网格基准组件", "作为网格原点 (0, 0) 的参考组件，也可直接点击下方 #编号 或右键小组件切换", anchorPicker));
+        }
 
         page.Children.Add(SectionCard(scaleStack));
 
@@ -506,21 +544,22 @@ internal sealed class SettingsWindow : Window
         page.Children.Add(listHeader);
 
         // Render each widget card with live size/position & alignment helpers
-        var primary = list[0];
+        var anchor = list[anchorIndex];
         for (int i = 0; i < list.Count; i++)
         {
-            page.Children.Add(BuildWidgetInstanceCard(list[i], i, primary, list.Count, uniform, globalScale));
+            page.Children.Add(BuildWidgetInstanceCard(list[i], i, anchor, anchorNum, list.Count, uniform, globalScale));
         }
 
         return page;
     }
 
-    private Border BuildWidgetInstanceCard(WidgetInstance w, int index, WidgetInstance primary, int totalCount, bool uniform, double globalScale)
+    private Border BuildWidgetInstanceCard(WidgetInstance w, int index, WidgetInstance anchor, int anchorNum, int totalCount, bool uniform, double globalScale)
     {
         var stack = new StackPanel();
         string id = w.Id;
+        bool isAnchor = id == anchor.Id;
 
-        // Row 1: Index badge + Variant dropdown + Live size badge + Remove button
+        // Row 1: Index badge + Variant dropdown + Lock + Anchor + Live size badge + Remove button
         var topRow = new DockPanel();
         var rightOps = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
@@ -549,12 +588,26 @@ internal sealed class SettingsWindow : Window
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(5, 0, 5, 0),
             Margin = new Thickness(0, 0, 8, 0),
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            BorderThickness = new Thickness(1),
+            BorderBrush = Brushes.Transparent,
+            Cursor = !isAnchor && host.SetGridAnchorId != null ? Cursors.Hand : Cursors.Arrow,
+            ToolTip = isAnchor ? "当前为网格基准原点 (0, 0)" : $"点击将 #{index + 1} 设为网格基准"
         };
-        numBadge.SetResourceReference(Border.BackgroundProperty, index == 0 ? "AccentSoftBrush" : "BgHoverBrush");
-        var numText = MakeText($"#{index + 1}", 11.5, index == 0 ? "AccentBrush" : "FgMutedBrush", FontWeights.SemiBold);
+        numBadge.SetResourceReference(Border.BackgroundProperty, isAnchor ? "AccentSoftBrush" : "BgHoverBrush");
+        var numText = MakeText($"#{index + 1}", 11.5, isAnchor ? "AccentBrush" : "FgMutedBrush", FontWeights.SemiBold);
         numText.HorizontalAlignment = HorizontalAlignment.Center;
         numBadge.Child = numText;
+        if (!isAnchor && host.SetGridAnchorId != null)
+        {
+            numBadge.MouseEnter += (_, _) => numBadge.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            numBadge.MouseLeave += (_, _) => numBadge.BorderBrush = Brushes.Transparent;
+            numBadge.MouseLeftButtonUp += (_, _) =>
+            {
+                host.SetGridAnchorId(id);
+                Dispatcher.BeginInvoke(RenderActivePage);
+            };
+        }
         leftTop.Children.Add(numBadge);
 
         var variantPicker = new ComboBox { Width = 114, MinHeight = 30, FontSize = 12.5 };
@@ -628,7 +681,7 @@ internal sealed class SettingsWindow : Window
         posRow.Children.Add(coords);
 
         bool snap = host.GetSnapToGrid();
-        if (index > 0)
+        if (!isAnchor)
         {
             var alignRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
             if (snap)
@@ -644,18 +697,20 @@ internal sealed class SettingsWindow : Window
             }
             else
             {
-                var alignCap = MakeText("参考 #1", 11.5, "FgMutedBrush");
+                var alignCap = MakeText($"参考 #{anchorNum}", 11.5, "FgMutedBrush");
                 alignCap.Margin = new Thickness(0, 0, 4, 0);
                 alignRow.Children.Add(alignCap);
                 alignRow.Children.Add(SmallChipButton("左齐", () =>
                 {
-                    var p = host.GetWidgets()[0];
-                    host.UpdateWidget(id, item => item.Left = p.Left, true);
+                    var curList = host.GetWidgets();
+                    var curAnchor = curList.FirstOrDefault(x => x.Id == ResolveAnchorId(curList)) ?? curList[0];
+                    host.UpdateWidget(id, item => item.Left = curAnchor.Left, true);
                 }));
                 alignRow.Children.Add(SmallChipButton("顶齐", () =>
                 {
-                    var p = host.GetWidgets()[0];
-                    host.UpdateWidget(id, item => item.Top = p.Top, true);
+                    var curList = host.GetWidgets();
+                    var curAnchor = curList.FirstOrDefault(x => x.Id == ResolveAnchorId(curList)) ?? curList[0];
+                    host.UpdateWidget(id, item => item.Top = curAnchor.Top, true);
                 }));
             }
             posRow.Children.Add(alignRow);

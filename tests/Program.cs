@@ -287,6 +287,7 @@ internal static partial class Program
                 else if (stage == 3 && modal == null)
                 {
                     Check(store.List(targetScope).Any(r=>r.Ics.Contains("窗口交互测试")), "界面保存");
+                    CheckVariableGridAnchor(window);
                     stage++; timer.Stop(); window.Close(); app.Shutdown();
                 }
             }
@@ -298,6 +299,37 @@ internal static partial class Program
         using (var reopened = new CalendarStore(path)) Check(reopened.List(targetScope).Count(r=>r.Ics.Contains("窗口交互测试")) == 1, "重启后日程保留");
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); File.Delete(path);
         Console.WriteLine("通过：启动原生窗口、打开当天、创建并保存日程、关闭程序、重新打开 SQLite 验证持久化。");
+    }
+
+    private static void CheckVariableGridAnchor(MainWindow win)
+    {
+        var w1 = win.GridAnchor;
+        Check(win.GridAnchorNumber == 1, "默认网格基准应为 #1");
+        var w2 = win.AddWidget(Variant.Summary);
+        var w3 = win.AddWidget(Variant.Agenda);
+
+        win.SetGridAnchor(w2.Id);
+        Check(win.GridAnchor.Id == w2.Id && win.GridAnchorNumber == 2, "切换基准为 #2 后 GridAnchor 应指向 #2");
+        Check(win.GetGridCell(w2) == (0, 0), "新基准 #2 的网格坐标应为 (0, 0)");
+
+        var beforeW1 = win.GetGridCell(w1);
+        win.NudgeWidgetOnGrid(w1.Id, -1, 0);
+        var afterW1 = win.GetGridCell(w1);
+        Check(afterW1 == (beforeW1.Col - 1, beforeW1.Row), $"以 #2 为基准时，#1 应可按网格左移一格（前={beforeW1} 后={afterW1}）");
+
+        var w2PosBefore = (w2.Left, w2.Top);
+        win.NudgeWidgetOnGrid(w2.Id, 1, 0);
+        Check((w2.Left, w2.Top) == w2PosBefore, "当前基准 #2 不应被网格移位移动");
+
+        win.SetGridAnchor(w3.Id);
+        Check(win.GridAnchor.Id == w3.Id && win.GridAnchorNumber == 3, "可切换基准为 #3");
+
+        win.RemoveWidget(w3.Id);
+        Check(win.GridAnchor.Id == w1.Id && win.GridAnchorNumber == 1, "删除当前基准 #3 后应自动回退至标号最小的 #1");
+
+        win.SetGridAnchor(w2.Id);
+        win.RemoveWidget(w1.Id);
+        Check(win.GridAnchor.Id == w2.Id && win.GridAnchorNumber == 1, "删除非基准 #1 后，原基准 #2 顺位为 #1 且仍保持为基准");
     }
     private static async Task SyncChecks(string ics, string host)
     {

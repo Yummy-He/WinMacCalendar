@@ -43,6 +43,7 @@ public sealed class MainWindow : Window
     private bool showLunar = true;
     private bool uniformScale = true;
     private bool snapToGrid = true;
+    private string gridAnchorId = "";
     private double globalScale = 1.0;
     private double cardOpacity = 1.0;
 
@@ -58,6 +59,16 @@ public sealed class MainWindow : Window
     private readonly HashSet<string> hidden;
 
     private WidgetInstance Primary => widgets[0];
+    internal WidgetInstance GridAnchor => widgets.FirstOrDefault(w => w.Id == gridAnchorId) ?? Primary;
+    internal int GridAnchorNumber
+    {
+        get
+        {
+            var anchor = GridAnchor;
+            int idx = widgets.IndexOf(anchor);
+            return idx >= 0 ? idx + 1 : 1;
+        }
+    }
     private IEnumerable<CalendarSource> Sources => new[] { CalendarSource.Local }
         .Concat(account?.Calendars.Select(c => CalendarSource.From(account, c)) ?? Enumerable.Empty<CalendarSource>())
         .Concat(subscriptions.Select(CalendarSource.From));
@@ -85,6 +96,7 @@ public sealed class MainWindow : Window
         showLunar = store.Get("showLunar") != "0";
         uniformScale = store.Get("uniformScale") != "0";
         snapToGrid = store.Get("snapToGrid") != "0";
+        gridAnchorId = store.Get("gridAnchorId");
         if (double.TryParse(store.Get("globalScale"), CultureInfo.InvariantCulture, out var gs) && double.IsFinite(gs))
             globalScale = Math.Clamp(gs, 0.60, 1.30);
         if (double.TryParse(store.Get("opacity"), CultureInfo.InvariantCulture, out var op) && double.IsFinite(op))
@@ -280,27 +292,38 @@ public sealed class MainWindow : Window
 
     private double EffectiveScale(WidgetInstance w) => Math.Clamp(uniformScale ? globalScale : w.Scale, 0.60, 1.30);
 
-    // Apple-style widget grid anchored at widget #1's top-left corner:
+    // Apple-style widget grid anchored at the selected GridAnchor's top-left corner (defaults to #1):
     // step = (183 + 29) * scale = 212 * scale so 2x(1x1) == 2x1 width and 2x(1x1) == 2x2 height to the pixel!
-    internal double GridStepPixels() => Math.Round(WidgetInstance.GridStep * EffectiveScale(Primary));
-    internal double GridGapPixels() => Math.Round(WidgetInstance.GridGap * EffectiveScale(Primary));
+    internal double GridStepPixels() => Math.Round(WidgetInstance.GridStep * EffectiveScale(GridAnchor));
+    internal double GridGapPixels() => Math.Round(WidgetInstance.GridGap * EffectiveScale(GridAnchor));
+
+    internal void SetGridAnchor(string id)
+    {
+        var target = widgets.FirstOrDefault(w => w.Id == id);
+        if (target == null) return;
+        gridAnchorId = target.Id;
+        store.Set("gridAnchorId", gridAnchorId);
+        settingsWindow?.NotifyWidgetsChanged();
+    }
 
     internal (int Col, int Row) GetGridCell(WidgetInstance cfg)
     {
-        if (cfg == Primary || !double.IsFinite(Primary.Left) || !double.IsFinite(Primary.Top)
+        var anchor = GridAnchor;
+        if (cfg == anchor || !double.IsFinite(anchor.Left) || !double.IsFinite(anchor.Top)
             || !double.IsFinite(cfg.Left) || !double.IsFinite(cfg.Top))
             return (0, 0);
         double step = Math.Max(1, GridStepPixels());
-        int col = (int)Math.Round((cfg.Left - Primary.Left) / step);
-        int row = (int)Math.Round((cfg.Top - Primary.Top) / step);
+        int col = (int)Math.Round((cfg.Left - anchor.Left) / step);
+        int row = (int)Math.Round((cfg.Top - anchor.Top) / step);
         return (col, row);
     }
 
     private (double Left, double Top) GridCellToPixels(int col, int row)
     {
+        var anchor = GridAnchor;
         double step = GridStepPixels();
-        double ox = double.IsFinite(Primary.Left) ? Primary.Left : SystemParameters.WorkArea.Right - Primary.EffectiveSize(uniformScale, globalScale).Width - 24;
-        double oy = double.IsFinite(Primary.Top) ? Primary.Top : SystemParameters.WorkArea.Top + 28;
+        double ox = double.IsFinite(anchor.Left) ? anchor.Left : SystemParameters.WorkArea.Right - anchor.EffectiveSize(uniformScale, globalScale).Width - 24;
+        double oy = double.IsFinite(anchor.Top) ? anchor.Top : SystemParameters.WorkArea.Top + 28;
         return (Math.Round(ox + col * step), Math.Round(oy + row * step));
     }
 
@@ -357,7 +380,7 @@ public sealed class MainWindow : Window
     internal void SnapWidgetToGrid(string id, bool avoidOverlap = true)
     {
         var cfg = widgets.FirstOrDefault(w => w.Id == id);
-        if (cfg == null || cfg == Primary) return;
+        if (cfg == null || cfg == GridAnchor) return;
         var (col, row) = GetGridCell(cfg);
         if (avoidOverlap) (col, row) = FindNearestFreeGridCell(cfg, col, row);
         var (nx, ny) = GridCellToPixels(col, row);
@@ -371,7 +394,7 @@ public sealed class MainWindow : Window
     internal void NudgeWidgetOnGrid(string id, int dCol, int dRow)
     {
         var cfg = widgets.FirstOrDefault(w => w.Id == id);
-        if (cfg == null || cfg == Primary) return;
+        if (cfg == null || cfg == GridAnchor) return;
         var (col, row) = GetGridCell(cfg);
         var (nx, ny) = GridCellToPixels(col + dCol, row + dRow);
         cfg.Left = nx;
@@ -384,14 +407,16 @@ public sealed class MainWindow : Window
     internal void SnapAllToGrid()
     {
         if (widgets.Count <= 1) return;
+        var anchor = GridAnchor;
         var placed = new HashSet<(int, int)>();
-        var (pCols, pRows) = Primary.GridSpan;
-        for (int c = 0; c < pCols; c++)
-            for (int r = 0; r < pRows; r++)
+        var (aCols, aRows) = anchor.GridSpan;
+        for (int c = 0; c < aCols; c++)
+            for (int r = 0; r < aRows; r++)
                 placed.Add((c, r));
 
-        foreach (var cfg in widgets.Skip(1))
+        foreach (var cfg in widgets)
         {
+            if (cfg == anchor) continue;
             var (tCol, tRow) = GetGridCell(cfg);
             (int Col, int Row)? best = null;
             double bestDist = double.MaxValue;
@@ -479,16 +504,17 @@ public sealed class MainWindow : Window
         if (!double.IsFinite(cfg.Left) || !double.IsFinite(cfg.Top))
         {
             var work = SystemParameters.WorkArea;
-            if (cfg == Primary)
+            var anchor = GridAnchor;
+            if (cfg == anchor)
             {
                 cfg.Left = Math.Round(work.Right - size.Width - 24);
                 cfg.Top = Math.Round(work.Top + 28);
             }
             else
             {
-                var (pCols, pRows) = Primary.GridSpan;
-                // Prefer placing right below #1, then to the left/right of #1 on the #1-anchored Apple grid.
-                var (col, row) = FindNearestFreeGridCell(cfg, 0, pRows);
+                var (aCols, aRows) = anchor.GridSpan;
+                // Prefer placing right below the grid anchor, then to its left/right on the Apple grid.
+                var (col, row) = FindNearestFreeGridCell(cfg, 0, aRows);
                 var (nx, ny) = GridCellToPixels(col, row);
                 cfg.Left = nx;
                 cfg.Top = ny;
@@ -515,7 +541,7 @@ public sealed class MainWindow : Window
     private void SyncWindowPositionToConfig(WidgetInstance cfg, Window win, bool fromDrag)
     {
         KeepOnScreen(cfg, win);
-        if (fromDrag && snapToGrid && cfg != Primary)
+        if (fromDrag && snapToGrid && cfg != GridAnchor)
         {
             var (col, row) = GetGridCell(cfg);
             (col, row) = FindNearestFreeGridCell(cfg, col, row);
@@ -531,19 +557,21 @@ public sealed class MainWindow : Window
     private void ResetAllPositions()
     {
         var work = SystemParameters.WorkArea;
-        var pSize = Primary.EffectiveSize(uniformScale, globalScale);
-        Primary.Left = Math.Round(work.Right - pSize.Width - 24);
-        Primary.Top = Math.Round(work.Top + 28);
-        ApplyGeometry(Primary, this, saveAfter: false);
+        var anchor = GridAnchor;
+        var aSize = anchor.EffectiveSize(uniformScale, globalScale);
+        anchor.Left = Math.Round(work.Right - aSize.Width - 24);
+        anchor.Top = Math.Round(work.Top + 28);
+        ApplyGeometry(anchor, WindowFor(anchor), saveAfter: false);
 
         var placed = new HashSet<(int, int)>();
-        var (pCols, pRows) = Primary.GridSpan;
-        for (int c = 0; c < pCols; c++)
-            for (int r = 0; r < pRows; r++)
+        var (aCols, aRows) = anchor.GridSpan;
+        for (int c = 0; c < aCols; c++)
+            for (int r = 0; r < aRows; r++)
                 placed.Add((c, r));
 
-        foreach (var cfg in widgets.Skip(1))
+        foreach (var cfg in widgets)
         {
+            if (cfg == anchor) continue;
             (int Col, int Row)? chosen = null;
             double bestScore = double.MaxValue;
             for (int c = 0; c >= -6; c--)
@@ -553,7 +581,7 @@ public sealed class MainWindow : Window
                     double score = Math.Abs(c) * 10 + r;
                     if (score < bestScore) { bestScore = score; chosen = (c, r); }
                 }
-            var (fc, fr) = chosen ?? (0, pRows);
+            var (fc, fr) = chosen ?? (0, aRows);
             var (cols, rows) = cfg.GridSpan;
             for (int c = fc; c < fc + cols; c++)
                 for (int r = fr; r < fr + rows; r++)
@@ -672,6 +700,11 @@ public sealed class MainWindow : Window
             if (extraWindows.Remove(next.Id, out var promotedWin))
                 try { promotedWin.Close(); } catch { }
             widgets.RemoveAt(0);
+            if (gridAnchorId == id)
+            {
+                gridAnchorId = "";
+                store.Set("gridAnchorId", "");
+            }
             RenderAll();
             ApplyGeometry(Primary, this, saveAfter: true);
         }
@@ -680,6 +713,11 @@ public sealed class MainWindow : Window
             widgets.RemoveAt(idx);
             if (extraWindows.Remove(id, out var win))
                 try { win.Close(); } catch { }
+            if (gridAnchorId == id)
+            {
+                gridAnchorId = "";
+                store.Set("gridAnchorId", "");
+            }
             SaveWidgets();
         }
         settingsWindow?.NotifyWidgetsChanged();
@@ -702,17 +740,19 @@ public sealed class MainWindow : Window
 
     private void RescaleWithGridPreservation(Action applyScaleChange)
     {
-        // Capture current grid cells relative to #1 BEFORE scale changes so all widgets stay tightly aligned on the grid!
+        // Capture current grid cells relative to GridAnchor BEFORE scale changes so all widgets stay tightly aligned on the grid!
+        var anchor = GridAnchor;
         var savedCells = snapToGrid
-            ? widgets.Skip(1).ToDictionary(w => w.Id, GetGridCell)
+            ? widgets.Where(w => w != anchor).ToDictionary(w => w.Id, GetGridCell)
             : null;
 
         applyScaleChange();
         RenderAll();
-        ApplyGeometry(Primary, this, saveAfter: false);
+        ApplyGeometry(anchor, WindowFor(anchor), saveAfter: false);
 
-        foreach (var cfg in widgets.Skip(1))
+        foreach (var cfg in widgets)
         {
+            if (cfg == anchor) continue;
             if (savedCells != null && savedCells.TryGetValue(cfg.Id, out var cell))
             {
                 var (nx, ny) = GridCellToPixels(cell.Col, cell.Row);
@@ -810,7 +850,7 @@ public sealed class MainWindow : Window
         if (Writable) menu.Items.Add(Item("新建日程…", () => Edit(DateTime.Today, null)));
         menu.Items.Add(Item("回到今天", Today));
         menu.Items.Add(new Separator());
-        menu.Items.Add(Item("对齐到网格（以 #1 为基准）", () =>
+        menu.Items.Add(Item($"对齐到网格（以 #{GridAnchorNumber} 为基准）", () =>
         {
             snapToGrid = !snapToGrid;
             store.Set("snapToGrid", snapToGrid ? "1" : "0");
@@ -864,6 +904,12 @@ public sealed class MainWindow : Window
         {
             UpdateWidget(cfg.Id, w => w.Locked = !w.Locked);
         }, cfg.Locked));
+
+        bool isAnchor = cfg == GridAnchor;
+        menu.Items.Add(Item(
+            isAnchor ? "当前为网格基准" : $"设为网格基准（当前 #{GridAnchorNumber}）",
+            () => SetGridAnchor(cfg.Id),
+            isAnchor));
 
         menu.Items.Add(new Separator());
 
@@ -958,6 +1004,8 @@ public sealed class MainWindow : Window
                 else settingsWindow?.NotifyWidgetsChanged();
             },
             GetGridCell = GetGridCell,
+            GetGridAnchorId = () => GridAnchor.Id,
+            SetGridAnchorId = SetGridAnchor,
             GetGridStepPixels = GridStepPixels,
             GetGridGapPixels = GridGapPixels,
             SnapWidgetToGrid = id => SnapWidgetToGrid(id, avoidOverlap: true),
@@ -1082,6 +1130,7 @@ public sealed class MainWindow : Window
                 showLunar = store.Get("showLunar") != "0";
                 uniformScale = store.Get("uniformScale") != "0";
                 snapToGrid = store.Get("snapToGrid") != "0";
+                gridAnchorId = store.Get("gridAnchorId");
                 if (double.TryParse(store.Get("globalScale"), CultureInfo.InvariantCulture, out var gs) && double.IsFinite(gs))
                     globalScale = Math.Clamp(gs, 0.60, 1.30);
                 if (double.TryParse(store.Get("opacity"), CultureInfo.InvariantCulture, out var op) && double.IsFinite(op))
