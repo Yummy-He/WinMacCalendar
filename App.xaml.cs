@@ -4,11 +4,21 @@ global using System.Linq;
 using System.IO;
 using System.Threading;
 using System.Windows;
+using System.Windows.Controls;
 
 namespace WinMacCalendar;
 
 public partial class App : Application
 {
+    public const int ToolTipInitialShowDelayMs = 500;
+
+    static App()
+    {
+        ToolTipService.InitialShowDelayProperty.OverrideMetadata(
+            typeof(FrameworkElement),
+            new FrameworkPropertyMetadata(ToolTipInitialShowDelayMs));
+    }
+
     private Mutex? instance;
     protected override void OnStartup(StartupEventArgs e)
     {

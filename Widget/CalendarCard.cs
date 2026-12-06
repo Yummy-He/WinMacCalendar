@@ -229,6 +229,7 @@ public sealed partial class CalendarCard
             Cursor = System.Windows.Input.Cursors.Hand,
             Template = GetTapTemplate(radius, highlightBackground)
         };
+        ToolTipService.SetInitialShowDelay(button, App.ToolTipInitialShowDelayMs);
         AutomationProperties.SetName(button, name);
         button.Click += (_, _) => click();
         return button;
