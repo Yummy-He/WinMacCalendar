@@ -346,6 +346,38 @@ internal static partial class Program
         var agHolTexts = Tree(agWithHol).OfType<TextBlock>().Select(t => t.Text).ToList();
         Check(agHolTexts.Contains("大雪") && agHolTexts.Contains("核心课程二") && agHolTexts.Contains("其他 2 个日程"),
             "有节假日时日程列表应展示 大雪 + 12月10日 首条 + 其他 2 个日程");
+
+        // 4) Structured multi-line ToolTip checks:
+        static List<TextBlock> LogicalTexts(object? root)
+        {
+            var result = new List<TextBlock>();
+            if (root is TextBlock tb) result.Add(tb);
+            if (root is DependencyObject dep)
+                foreach (var child in LogicalTreeHelper.GetChildren(dep))
+                    result.AddRange(LogicalTexts(child));
+            return result;
+        }
+
+        var moreBtn = Tree(sumWithHol).OfType<Button>()
+            .Single(b => b.Content is StackPanel sp && sp.Children.OfType<TextBlock>().Any(t => t.Text == "其他 3 个日程"));
+        var moreTip = (ToolTip)moreBtn.ToolTip;
+        var moreTipTexts = LogicalTexts(moreTip.Content).Select(t => t.Text).ToList();
+        Check(moreTipTexts.Any(t => t.Contains("核心课程二")) &&
+              moreTipTexts.Any(t => t.Contains("核心课程三")) &&
+              moreTipTexts.Any(t => t.Contains("核心课程四")),
+            "「其他 3 个日程」悬停提示应列出全部 3 条被折叠的具体日程");
+
+        var courseBtn = Tree(sumWithHol).OfType<Button>()
+            .Single(b => Tree(b).OfType<TextBlock>().Any(t => t.Text == "核心课程一"));
+        var courseTip = (ToolTip)courseBtn.ToolTip;
+        var courseBorder = (Border)courseTip.Content;
+        var courseTipBlocks = LogicalTexts(courseBorder);
+        Check(courseBorder.MaxWidth <= 304 && courseTipBlocks.All(t => t.TextWrapping == TextWrapping.Wrap),
+            "日程悬停提示应限制最大宽度并启用自动换行");
+        Check(courseTipBlocks.Any(t => t.Text == "工作 · 核心课程一") &&
+              courseTipBlocks.Any(t => t.Text == "13:30 – 16:15 · 13:15 出发（行程 15 分钟）") &&
+              courseTipBlocks.Any(t => t.Text == "教学楼 420"),
+            "日程悬停提示应按「日历·标题 / 时间与行程 / 地点」分行展示");
     }
 
     private static void RenderMonthComparison(string outDir)

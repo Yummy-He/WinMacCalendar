@@ -184,7 +184,7 @@ public sealed partial class CalendarCard
 
     private Brush Paint(string light, string dark) => Palette.Color(night ? dark : light);
 
-    private ToolTip MakeToolTip(string text)
+    private ToolTip WrapToolTip(UIElement content)
     {
         var border = new Border
         {
@@ -192,8 +192,9 @@ public sealed partial class CalendarCard
             BorderBrush = night ? Palette.Alpha("#FFFFFF", 36) : Palette.Alpha("#000000", 24),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(9, 5, 9, 5),
-            Child = Text(text, 12, ink)
+            Padding = new Thickness(10, 6, 10, 6),
+            MaxWidth = 304,
+            Child = content
         };
         return new ToolTip
         {
@@ -203,6 +204,16 @@ public sealed partial class CalendarCard
             Content = border,
             Template = SharedToolTipTemplate
         };
+    }
+
+    private ToolTip MakeToolTip(string text)
+    {
+        var label = Text(text, 12, ink);
+        label.TextWrapping = TextWrapping.Wrap;
+        label.TextTrimming = TextTrimming.None;
+        label.MaxWidth = 280;
+        TightLines(label, 18);
+        return WrapToolTip(label);
     }
 
     private TextBlock Text(string value, double size, Brush? color = null, FontWeight? weight = null) => new()
@@ -223,12 +234,13 @@ public sealed partial class CalendarCard
         Action click,
         bool highlightBackground = true,
         double radius = 5,
-        HorizontalAlignment horizontalAlignment = HorizontalAlignment.Stretch)
+        HorizontalAlignment horizontalAlignment = HorizontalAlignment.Stretch,
+        ToolTip? tooltip = null)
     {
         var button = new Button
         {
             Content = child,
-            ToolTip = MakeToolTip(name),
+            ToolTip = tooltip ?? MakeToolTip(name),
             Padding = new Thickness(0),
             BorderThickness = new Thickness(0),
             Background = Brushes.Transparent,

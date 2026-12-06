@@ -126,7 +126,7 @@ public sealed partial class CalendarCard
             var todayAfter = OverflowAfter(now.Date, today, end);
             if (todayAfter.Count > 0)
             {
-                var more = MoreIndicator(todayAfter.Count, todayAfter[0], now.Date, leftInset: 0);
+                var more = MoreIndicator(todayAfter, now.Date, leftInset: 0);
                 more.Margin = new Thickness(AxisWidth + 2, 2, 0, 0);
                 Dock(left, more, System.Windows.Controls.Dock.Bottom);
             }
@@ -148,7 +148,7 @@ public sealed partial class CalendarCard
         var after = OverflowAfter(now.Date, today, end);
         if (after.Count > 0)
         {
-            var more = MoreIndicator(after.Count, after[0], now.Date, leftInset: 0);
+            var more = MoreIndicator(after, now.Date, leftInset: 0);
             more.Margin = new Thickness(AxisWidth + 2, 2, 0, 0);
             Dock(col, more, System.Windows.Controls.Dock.Bottom);
         }
@@ -208,7 +208,7 @@ public sealed partial class CalendarCard
 
             if (overflows[i].Count > 0)
             {
-                var more = MoreIndicator(overflows[i].Count, overflows[i][0], day, leftInset: 2);
+                var more = MoreIndicator(overflows[i], day, leftInset: 2);
                 more.Margin = new Thickness(0, 2, 0, 0);
                 Grid.SetRow(more, 3);
                 Grid.SetColumn(more, column);
@@ -246,7 +246,9 @@ public sealed partial class CalendarCard
         var strip = new DockPanel { Height = 21 };
         if (events.Count > 1)
         {
-            var more = Tap(Text("+" + (events.Count - 1), 10.5, muted, FontWeights.Medium), "查看全天日程", () => openDay(date), radius: 4);
+            var extraAllDay = events.Skip(1).ToList();
+            var tip = BuildEventsListToolTip($"{date:M月d日} · 其他 {extraAllDay.Count} 个全天日程", extraAllDay);
+            var more = Tap(Text("+" + extraAllDay.Count, 10.5, muted, FontWeights.Medium), "查看全天日程", () => openDay(date), radius: 4, tooltip: tip);
             more.Margin = new Thickness(3, 0, 0, 0);
             Dock(strip, more, System.Windows.Controls.Dock.Right);
         }
@@ -401,7 +403,7 @@ public sealed partial class CalendarCard
             name += $" · {(ev.Start - ev.Travel):HH:mm} 出发（行程 {(int)ev.Travel.TotalMinutes} 分钟）";
         if (!string.IsNullOrWhiteSpace(ev.Location))
             name += " · " + ev.Location;
-        var button = Tap(shape, name, () => openEvent(ev), highlightBackground: false, radius: 4.5);
+        var button = Tap(shape, name, () => openEvent(ev), highlightBackground: false, radius: 4.5, tooltip: BuildEventToolTip(ev));
         button.Width = width;
         button.Height = height;
         button.ClipToBounds = true;
