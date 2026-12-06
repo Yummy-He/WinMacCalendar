@@ -113,7 +113,7 @@ public sealed partial class CalendarCard
     private DockPanel BuildTodayColumn(List<Entry> today, int start, int end, bool showOverflow)
     {
         var left = new DockPanel();
-        Dock(left, Tap(DateMark(), "今天的全部日程", () => openDay(now.Date), radius: 6));
+        Dock(left, Tap(DateMark(), "今天的全部日程", () => openDay(now.Date), radius: 6, horizontalAlignment: HorizontalAlignment.Left));
         var allDay = today.Where(e => e.AllDay).ToList();
         if (allDay.Count > 0)
         {
@@ -185,7 +185,7 @@ public sealed partial class CalendarCard
         {
             var day = next[i];
             var label = Text(wide ? day.ToString("dddd", Dates.Chinese) : "明天", 11.5, muted, FontWeights.Medium);
-            var heading = Tap(label, day.ToString("M月d日") + " " + Dates.LunarDate(day) + "的全部日程", () => openDay(day), radius: 4);
+            var heading = Tap(label, day.ToString("M月d日") + " " + Dates.LunarDate(day) + "的全部日程", () => openDay(day), radius: 4, horizontalAlignment: HorizontalAlignment.Left);
             heading.Margin = new Thickness(0, wide ? 2 : 1, 0, wide && hasAllDay ? 6 : 4);
             int column = 1 + 2 * i;
             Grid.SetColumn(heading, column);

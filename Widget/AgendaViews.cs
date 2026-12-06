@@ -283,7 +283,7 @@ public sealed partial class CalendarCard
         });
         row.Children.Add(Text($"其他 {count} 个日程", fontSize, muted, FontWeights.Medium));
 
-        var button = Tap(row, day.ToString("M月d日") + "的全部日程", () => openDay(day), radius: 4);
+        var button = Tap(row, day.ToString("M月d日") + "的全部日程", () => openDay(day), radius: 4, horizontalAlignment: HorizontalAlignment.Left);
         button.Margin = new Thickness(0, 1, 0, 1);
         return button;
     }
@@ -324,7 +324,7 @@ public sealed partial class CalendarCard
         if (wide) columns.ColumnDefinitions.Add(new ColumnDefinition());
 
         var left = new DockPanel { Margin = new Thickness(0, 0, wide ? 10 : 0, 0), ClipToBounds = true };
-        Dock(left, Tap(DateMark(), "今天的全部日程", () => openDay(now.Date), radius: 6));
+        Dock(left, Tap(DateMark(), "今天的全部日程", () => openDay(now.Date), radius: 6, horizontalAlignment: HorizontalAlignment.Left));
 
         var todayAll = Day(now.Date).ToList();
         var remaining = todayAll.Where(e => e.AllDay || e.End > now).ToList();
@@ -626,6 +626,6 @@ public sealed partial class CalendarCard
             groups++;
         }
 
-        body.Children.Add(new ScrollViewer { Content = scroll, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden });
+        body.Children.Add(new ScrollViewer { Content = scroll, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false });
     }
 }

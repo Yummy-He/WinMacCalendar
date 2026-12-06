@@ -217,7 +217,13 @@ public sealed partial class CalendarCard
         Language = ZhCn
     };
 
-    private Button Tap(UIElement child, string name, Action click, bool highlightBackground = true, double radius = 5)
+    private Button Tap(
+        UIElement child,
+        string name,
+        Action click,
+        bool highlightBackground = true,
+        double radius = 5,
+        HorizontalAlignment horizontalAlignment = HorizontalAlignment.Stretch)
     {
         var button = new Button
         {
@@ -226,6 +232,7 @@ public sealed partial class CalendarCard
             Padding = new Thickness(0),
             BorderThickness = new Thickness(0),
             Background = Brushes.Transparent,
+            HorizontalAlignment = horizontalAlignment,
             Cursor = System.Windows.Input.Cursors.Hand,
             Template = GetTapTemplate(radius, highlightBackground)
         };

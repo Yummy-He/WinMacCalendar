@@ -447,6 +447,33 @@ internal static partial class Program
                 buttons.Single(b => AutomationProperties.GetName(b) == "下个月").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 Check(selected == Day && moved == 1, "月份导航及选中日期");
             }
+            if (variant is Variant.Compact or Variant.Summary or Variant.ShortTimeline or Variant.Week)
+            {
+                var dateMarkBtn = Tree(card).OfType<Button>().Single(b => AutomationProperties.GetName(b) == "今天的全部日程");
+                Check(dateMarkBtn.HorizontalAlignment == HorizontalAlignment.Left && dateMarkBtn.ActualWidth < 110,
+                    $"{variant} 今日日期标记热区不应拉伸占据右侧空白 (ActualWidth={dateMarkBtn.ActualWidth:F1})");
+            }
+            if (variant is Variant.ShortTimeline or Variant.Week)
+            {
+                var headingBtns = Tree(card).OfType<Button>()
+                    .Where(b => AutomationProperties.GetName(b).EndsWith("的全部日程") && AutomationProperties.GetName(b) != "今天的全部日程" && b.Content is TextBlock)
+                    .ToList();
+                Check(headingBtns.Count == (variant == Variant.Week ? 3 : 1), $"{variant} 应包含未来日标题按钮");
+                foreach (var hb in headingBtns)
+                    Check(hb.HorizontalAlignment == HorizontalAlignment.Left && hb.ActualWidth < 60,
+                        $"{variant} 未来日标题热区不应拉伸占据右侧空白 (ActualWidth={hb.ActualWidth:F1})");
+            }
+            if (variant == Variant.Agenda)
+            {
+                var sv = Tree(card).OfType<ScrollViewer>().Single();
+                Check(!sv.Focusable, "日程列表 ScrollViewer 应关闭 Focusable 以免拦截空白处左键拖动");
+            }
+            foreach (var moreBtn in Tree(card).OfType<Button>()
+                .Where(b => b.Content is StackPanel sp && sp.Children.OfType<TextBlock>().Any(t => t.Text.StartsWith("其他 "))))
+            {
+                Check(moreBtn.HorizontalAlignment == HorizontalAlignment.Left && moreBtn.ActualWidth < 120,
+                    $"{variant} 折叠提示按钮热区不应拉伸占据右侧空白 (ActualWidth={moreBtn.ActualWidth:F1})");
+            }
             panels.Add((variant, card));
         }
         if (preview == null) return;
