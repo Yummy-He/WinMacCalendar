@@ -5,6 +5,8 @@ using System.IO;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
 
 namespace WinMacCalendar;
 
@@ -22,6 +24,8 @@ public partial class App : Application
     private Mutex? instance;
     protected override void OnStartup(StartupEventArgs e)
     {
+        // Avoid initializing Direct3D 9 / D3D9On12 GPU driver buffers (~70 MB on Intel Xe/Arc) for static 2D transparent desktop widgets.
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
         base.OnStartup(e);
         DispatcherUnhandledException += (_, args) =>
         {
