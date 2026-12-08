@@ -1,7 +1,10 @@
+using System.Diagnostics;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
@@ -77,7 +80,7 @@ internal static class Dialogs
         return Palette.Color(hex);
     }
 
-    private static Window Shell(Window owner, string title, double width, UIElement content, bool dark)
+    private static Window Shell(Window? owner, string title, double width, UIElement content, bool dark)
     {
         bool ownerIsDesktopWidget = owner is MainWindow or WidgetWindow;
         var window = new Window
@@ -644,23 +647,106 @@ internal static class Dialogs
         window.ShowDialog();
     }
 
+    internal const string AppleAccountUrl = "https://account.apple.com";
+    private static readonly Regex AppSpecificPasswordRegex =
+        new(@"^[A-Za-z0-9]{4}(-[A-Za-z0-9]{4}){3}$", RegexOptions.Compiled);
+
+    internal static bool IsValidAppSpecificPassword(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && AppSpecificPasswordRegex.IsMatch(value.Trim());
+
+    private static void OpenExternalUrl(string url)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch { }
+    }
+
     public static Account? Connect(Window owner, Account? account, bool dark = false)
     {
-        var panel = new StackPanel();
-        var window = Shell(owner, account == null ? "连接 iCloud 日历" : "iCloud 账户与日历", 420, panel, dark);
+        var (window, getResult) = BuildConnectWindow(owner, account, dark);
+        window.ShowDialog();
+        return getResult();
+    }
 
-        var intro = Label("使用 Apple 账户邮箱与 App 专用密码通过 CalDAV 直连 iCloud（密码仅由 Windows DPAPI 本机加密存储）。", 12, "FgMutedBrush");
-        intro.Margin = new Thickness(2, 0, 2, 12);
-        panel.Children.Add(intro);
+    internal static (Window Window, Func<Account?> GetResult) BuildConnectWindow(Window? owner, Account? account, bool dark = false)
+    {
+        var panel = new StackPanel();
+        var window = Shell(owner, account == null ? "连接 iCloud 日历" : "iCloud 账户与日历", 448, panel, dark);
+
+        // Foolproofing callout emphasizing App-Specific Password + clickable link to Apple Account.
+        var notice = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(12, 10, 12, 10),
+            Margin = new Thickness(0, 0, 0, 12),
+            BorderThickness = new Thickness(1)
+        };
+        notice.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
+        notice.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+
+        var noticeStack = new StackPanel();
+        var noticeTitle = Label("必须使用「App 专用密码」（请勿填写 Apple 账户主密码）", 12.5, "AccentBrush", FontWeights.SemiBold);
+        noticeStack.Children.Add(noticeTitle);
+
+        var noticeBody = new TextBlock
+        {
+            FontSize = 11.8,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 0),
+            LineHeight = 17.5
+        };
+        noticeBody.SetResourceReference(TextBlock.ForegroundProperty, "FgPrimaryBrush");
+        noticeBody.Inlines.Add(new Run("请前往 Apple 账户页「登录与安全 → App 专用密码」生成 16 位专用密码（仅通过 Windows DPAPI 本机加密保存）："));
+        noticeBody.Inlines.Add(new LineBreak());
+        var link = new Hyperlink(new Run(AppleAccountUrl + " ↗"))
+        {
+            Cursor = Cursors.Hand,
+            ToolTip = $"在浏览器中打开 {AppleAccountUrl}"
+        };
+        link.SetResourceReference(TextElement.ForegroundProperty, "AccentBrush");
+        link.Click += (_, _) => OpenExternalUrl(AppleAccountUrl);
+        noticeBody.Inlines.Add(link);
+        noticeStack.Children.Add(noticeBody);
+        notice.Child = noticeStack;
+        panel.Children.Add(notice);
 
         var credStack = new StackPanel();
         credStack.Children.Add(Label("Apple 账户邮箱", 12, "FgMutedBrush", FontWeights.Medium));
-        var email = new TextBox { Text = account?.Email ?? "", Margin = new Thickness(0, 5, 0, 10) };
-        credStack.Children.Add(email);
+        var emailHost = new Grid { Margin = new Thickness(0, 5, 0, 10) };
+        var email = new TextBox { Text = account?.Email ?? "" };
+        var emailPlaceholder = Label("例如：name@icloud.com", 13.5, "FgMutedBrush");
+        emailPlaceholder.Margin = new Thickness(13, 0, 10, 0);
+        emailPlaceholder.VerticalAlignment = VerticalAlignment.Center;
+        emailPlaceholder.IsHitTestVisible = false;
+        emailPlaceholder.Opacity = 0.72;
+        emailPlaceholder.Visibility = string.IsNullOrEmpty(email.Text) ? Visibility.Visible : Visibility.Collapsed;
+        emailHost.Children.Add(email);
+        emailHost.Children.Add(emailPlaceholder);
+        credStack.Children.Add(emailHost);
 
-        credStack.Children.Add(Label(account == null ? "App 专用密码（可在 account.apple.com 生成）" : "App 专用密码（留空则沿用已保存密码）", 12, "FgMutedBrush", FontWeights.Medium));
-        var password = new PasswordBox { Margin = new Thickness(0, 5, 0, 0) };
-        credStack.Children.Add(password);
+        credStack.Children.Add(Label(
+            account == null ? "App 专用密码" : "App 专用密码（留空则沿用已保存密码）",
+            12, "FgMutedBrush", FontWeights.Medium));
+        var passwordHost = new Grid { Margin = new Thickness(0, 5, 0, 0) };
+        var password = new PasswordBox();
+        var passwordPlaceholder = Label(
+            account == null ? "xxxx-xxxx-xxxx-xxxx" : "xxxx-xxxx-xxxx-xxxx（留空沿用已保存）",
+            13.5, "FgMutedBrush");
+        passwordPlaceholder.Margin = new Thickness(13, 0, 10, 0);
+        passwordPlaceholder.VerticalAlignment = VerticalAlignment.Center;
+        passwordPlaceholder.IsHitTestVisible = false;
+        passwordPlaceholder.Opacity = 0.72;
+        passwordHost.Children.Add(password);
+        passwordHost.Children.Add(passwordPlaceholder);
+        credStack.Children.Add(passwordHost);
+
+        var formatHint = Label("", 11.5, "DangerBrush");
+        formatHint.Margin = new Thickness(2, 5, 2, 0);
+        formatHint.Visibility = Visibility.Collapsed;
+        credStack.Children.Add(formatHint);
+
         panel.Children.Add(Card(window, credStack, new Thickness(14, 12, 14, 12)));
 
         var calCardStack = new StackPanel();
@@ -669,7 +755,7 @@ internal static class Dialogs
         calCardStack.Children.Add(new ScrollViewer
         {
             Content = choices,
-            MaxHeight = 195,
+            MaxHeight = 185,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         });
         panel.Children.Add(Card(window, calCardStack, new Thickness(14, 11, 14, 11)));
@@ -678,7 +764,7 @@ internal static class Dialogs
         feedback.Margin = new Thickness(2, 0, 2, 12);
         panel.Children.Add(feedback);
 
-        using var cancel = new CancellationTokenSource();
+        var cancel = new CancellationTokenSource();
         Account? result = null;
         string? verifiedSecret = null;
 
@@ -703,6 +789,34 @@ internal static class Dialogs
 
         void UpdateSave() => save.IsEnabled = verifiedSecret != null && choices.Children.OfType<CheckBox>().Any(b => b.IsChecked == true);
 
+        void UpdatePasswordHint()
+        {
+            var raw = password.Password;
+            passwordPlaceholder.Visibility = string.IsNullOrEmpty(raw) ? Visibility.Visible : Visibility.Collapsed;
+            var trimmed = raw.Trim();
+            if (string.IsNullOrEmpty(trimmed))
+            {
+                formatHint.Visibility = Visibility.Collapsed;
+                formatHint.Text = "";
+                password.ClearValue(Control.BorderBrushProperty);
+                return;
+            }
+            if (IsValidAppSpecificPassword(trimmed))
+            {
+                formatHint.SetResourceReference(TextBlock.ForegroundProperty, "SwitchOnBrush");
+                formatHint.Text = "✓ 格式符合 App 专用密码规范";
+                formatHint.Visibility = Visibility.Visible;
+                password.ClearValue(Control.BorderBrushProperty);
+            }
+            else
+            {
+                formatHint.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
+                formatHint.Text = "格式不符：应为 xxxx-xxxx-xxxx-xxxx（4 组 4 位字符，用 - 分隔），请勿填写主密码";
+                formatHint.Visibility = Visibility.Visible;
+                password.SetResourceReference(Control.BorderBrushProperty, "DangerBrush");
+            }
+        }
+
         void Populate(IEnumerable<CloudCalendar> found, HashSet<string> selected)
         {
             choices.Children.Clear();
@@ -722,17 +836,31 @@ internal static class Dialogs
             UpdateSave();
         }
 
+        void SetFeedback(string message, bool error = false)
+        {
+            feedback.SetResourceReference(TextBlock.ForegroundProperty, error ? "DangerBrush" : "FgMutedBrush");
+            feedback.Text = message;
+        }
+
         void Invalidate()
         {
             verifiedSecret = null;
             choices.Children.Clear();
             UpdateSave();
-            feedback.Text = "验证账户后可勾选需要同步的 iCloud 日历。";
+            SetFeedback("验证账户后可勾选需要同步的 iCloud 日历。");
         }
 
         Invalidate();
-        email.TextChanged += (_, _) => Invalidate();
-        password.PasswordChanged += (_, _) => Invalidate();
+        email.TextChanged += (_, _) =>
+        {
+            emailPlaceholder.Visibility = string.IsNullOrEmpty(email.Text) ? Visibility.Visible : Visibility.Collapsed;
+            Invalidate();
+        };
+        password.PasswordChanged += (_, _) =>
+        {
+            UpdatePasswordHint();
+            Invalidate();
+        };
 
         async System.Threading.Tasks.Task Discover()
         {
@@ -740,28 +868,39 @@ internal static class Dialogs
             bool same = account != null && string.Equals(user, account.Email, StringComparison.OrdinalIgnoreCase);
             var selected = choices.Children.OfType<CheckBox>().Where(b => b.IsChecked == true).Select(b => ((CloudCalendar)b.Tag).Url).ToHashSet();
             if (choices.Children.Count == 0 && same) selected = account!.Calendars.Select(c => c.Url).ToHashSet();
-            if (user == "" || (!same && password.Password.Trim() == ""))
+            var typedSecret = password.Password.Trim();
+            if (user == "" || (!same && typedSecret == ""))
             {
-                feedback.Text = "请输入 Apple 账户邮箱和 App 专用密码。";
+                SetFeedback("请输入 Apple 账户邮箱和 App 专用密码（格式：xxxx-xxxx-xxxx-xxxx）。", error: true);
+                return;
+            }
+            if (typedSecret != "" && !IsValidAppSpecificPassword(typedSecret))
+            {
+                UpdatePasswordHint();
+                SetFeedback("App 专用密码格式不正确：应为 xxxx-xxxx-xxxx-xxxx，请勿填写 Apple 账户主密码。", error: true);
+                password.Focus();
                 return;
             }
             email.IsEnabled = password.IsEnabled = verify.IsEnabled = choices.IsEnabled = save.IsEnabled = false;
-            feedback.Text = "正在连接 iCloud 并读取日历列表…";
+            SetFeedback("正在连接 iCloud 并读取日历列表…");
             try
             {
-                var secret = password.Password.Trim();
-                if (secret == "" && same) secret = account!.Password();
+                var secret = typedSecret == "" && same ? account!.Password() : typedSecret;
                 using var cloud = new ICloud(user, secret);
                 var found = await cloud.Discover(cancel.Token);
                 if (cancel.IsCancellationRequested) return;
                 verifiedSecret = Account.Protect(secret);
                 if (!same && choices.Children.Count == 0 && found.Count > 0) selected.Add(found[0].Url);
                 Populate(found, selected);
-                feedback.Text = found.Count == 0 ? "此账户下没有可用的日历。" : "请勾选要显示的日历，然后点击「保存选择」。";
+                SetFeedback(found.Count == 0 ? "此账户下没有可用的日历。" : "请勾选要显示的日历，然后点击「保存选择」。");
             }
             catch (Exception ex) when (!cancel.IsCancellationRequested)
             {
-                feedback.Text = "连接失败 · " + ex.Message;
+                bool isAuth = ex.Message.Contains("401", StringComparison.OrdinalIgnoreCase)
+                    || ex.Message.Contains("Unauthorized", StringComparison.OrdinalIgnoreCase);
+                SetFeedback(isAuth
+                    ? "连接失败 · 账户验证未通过（401），请确认填写的是在 account.apple.com 新生成的有效 App 专用密码且已开启双重认证。"
+                    : "连接失败 · " + ex.Message, error: true);
             }
             catch (OperationCanceledException) { }
             finally
@@ -778,9 +917,12 @@ internal static class Dialogs
             window.Loaded += async (_, _) => await Discover();
         }
         verify.Click += async (_, _) => await Discover();
-        window.Closed += (_, _) => cancel.Cancel();
-        window.ShowDialog();
-        return result;
+        window.Closed += (_, _) =>
+        {
+            cancel.Cancel();
+            cancel.Dispose();
+        };
+        return (window, () => result);
     }
 
     internal sealed record SubscriptionChoice(CalendarSubscription Subscription, string Ics);

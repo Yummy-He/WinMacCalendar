@@ -72,6 +72,8 @@ internal static partial class Program
         CheckSummaryAndCourseScenario(args.ElementAtOrDefault(3));
         CheckSyncErrorAndMenuBounds();
         CheckSubscriptions();
+        CheckConnectDialogFoolproofing();
+        CheckEmbeddedFonts();
         Console.WriteLine("通过：农历、日期边界、日程编辑、重复日程、SQLite、CalDAV 同步、ICS 节假日订阅、七种 WPF 视图、月历交互、双栏摘要智能排布及右键菜单宽度边界。");
     }
 
@@ -154,6 +156,87 @@ internal static partial class Program
 
         memStore.RemoveScope(sub.Scope);
         Check(memStore.List(sub.Scope).Count == 0, "退订后应清空本地缓存 scope");
+    }
+
+    private static void CheckConnectDialogFoolproofing()
+    {
+        Check(Dialogs.IsValidAppSpecificPassword("abcd-efgh-ijkl-mnop"), "标准 16 位带连字符 App 专用密码应通过校验");
+        Check(Dialogs.IsValidAppSpecificPassword("AB12-CD34-EF56-GH78"), "大小写字母/数字组成的 4x4 格式应通过校验");
+        Check(!Dialogs.IsValidAppSpecificPassword("MyMainPassword123!"), "普通 Apple 主密码不应通过专用密码格式校验");
+        Check(!Dialogs.IsValidAppSpecificPassword("abcdefghijklmnop"), "缺少连字符的 16 位字符串不应通过格式校验");
+        Check(!Dialogs.IsValidAppSpecificPassword("abc-efgh-ijkl-mnop"), "分组长度不符不应通过格式校验");
+        Check(!Dialogs.IsValidAppSpecificPassword(""), "空密码不应通过格式校验");
+
+        var (win, _) = Dialogs.BuildConnectWindow(null, null, dark: false);
+        try
+        {
+            var blocks = new List<TextBlock>();
+            var links = new List<System.Windows.Documents.Hyperlink>();
+            PasswordBox? pwdBox = null;
+            void Walk(object? node)
+            {
+                if (node is TextBlock tb)
+                {
+                    blocks.Add(tb);
+                    foreach (var inline in tb.Inlines)
+                        if (inline is System.Windows.Documents.Hyperlink hl) links.Add(hl);
+                }
+                else if (node is PasswordBox pb) pwdBox = pb;
+                if (node is DependencyObject dep)
+                    foreach (var child in LogicalTreeHelper.GetChildren(dep)) Walk(child);
+            }
+            Walk(win.Content);
+
+            Check(blocks.Any(t => t.Text.Contains("App 专用密码") && t.Text.Contains("请勿填写 Apple 账户主密码")),
+                "连接 iCloud 界面应醒目强调必须使用 App 专用密码");
+            Check(links.Any(l => l.Inlines.OfType<System.Windows.Documents.Run>().Any(r => r.Text.Contains("https://account.apple.com"))),
+                "连接 iCloud 界面应包含 https://account.apple.com 跳转链接");
+            var placeholder = blocks.Single(t => t.Text == "xxxx-xxxx-xxxx-xxxx");
+            Check(placeholder.Visibility == Visibility.Visible, "空密码框应显示 xxxx-xxxx-xxxx-xxxx 占位提示");
+            Check(pwdBox != null, "应包含密码输入框");
+
+            // Measure & arrange the dialog content to verify placeholder X aligns with TextBox caret X.
+            var rootFe = (FrameworkElement)win.Content;
+            rootFe.Measure(new Size(448, 800));
+            rootFe.Arrange(new Rect(0, 0, 448, rootFe.DesiredSize.Height));
+            rootFe.UpdateLayout();
+            var emailBox = Tree(rootFe).OfType<TextBox>().First();
+            var emailPh = blocks.Single(t => t.Text == "例如：name@icloud.com");
+            double caretX = emailBox.GetRectFromCharacterIndex(0).Left;
+            double phX = emailPh.TranslatePoint(new Point(0, 0), emailBox).X;
+            Check(Math.Abs(caretX - phX) <= 1.5, $"占位提示起始 X 应与输入光标对齐（光标={caretX:F1}，占位={phX:F1}）");
+
+            pwdBox!.Password = "MyAppleMainPass!";
+            Check(placeholder.Visibility == Visibility.Collapsed, "输入内容后占位提示应隐藏");
+            Check(blocks.Any(t => t.Visibility == Visibility.Visible && t.Text.Contains("格式不符")),
+                "输入不符合 xxxx-xxxx-xxxx-xxxx 格式时应立即显示格式错误提示");
+
+            pwdBox.Password = "abcd-efgh-ijkl-mnop";
+            Check(blocks.Any(t => t.Visibility == Visibility.Visible && t.Text.Contains("格式符合")),
+                "输入符合 xxxx-xxxx-xxxx-xxxx 格式时应显示通过提示");
+        }
+        finally
+        {
+            win.Close();
+        }
+    }
+
+    private static void CheckEmbeddedFonts()
+    {
+        var folderUri = WidgetFonts.FontsFolderUri;
+        Check(folderUri != null, "应能定位到随程序打包的 Fonts 目录");
+        var families = Fonts.GetFontFamilies(folderUri!).ToList();
+        var names = families.SelectMany(f => f.FamilyNames.Values).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Check(names.Contains("SF Pro Display") && names.Contains("SF Pro Text") && names.Contains("PingFang SC"),
+            "Fonts 目录应同时包含 SF Pro Display、SF Pro Text 与 PingFang SC，实际：" + string.Join(", ", names));
+
+        var pf = families.First(f => f.FamilyNames.Values.Contains("PingFang SC"));
+        bool hasPfGlyphs = pf.GetTypefaces().Any(tf =>
+            tf.TryGetGlyphTypeface(out var gtf) &&
+            gtf.CharacterToGlyphMap.ContainsKey('十') &&
+            gtf.CharacterToGlyphMap.ContainsKey('廿') &&
+            gtf.CharacterToGlyphMap.ContainsKey('星'));
+        Check(hasPfGlyphs, "内置 PingFang SC 应能真实解析常用中文及农历字形（十/廿/星）");
     }
 
     private static void CheckSyncErrorAndMenuBounds()

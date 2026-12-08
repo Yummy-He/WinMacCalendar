@@ -71,10 +71,15 @@ macOS / iPadOS 风格的 Windows 桌面日历小组件，采用 WPF + .NET 9 轻
 ### 1. 下载与运行
 
 1. 前往 [Releases 页面](https://github.com/Yummy-He/WinMacCalendar/releases/latest) 下载最新版本压缩包（适用于 Windows 10 / Windows 11 x64）：
-   - **`WinMacCalendar-v*-win-x64.zip`（推荐，开箱即用）**：自包含版本，已内置 .NET 9 运行时与精简 SF Pro / 苹方字体，解压即可运行。
-   - **`WinMacCalendar-v*-win-x64-lite.zip`（轻量版）**：体积约 5 MB，需系统已安装 [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/9.0)。
-2. 将压缩包解压到你希望长期存放的目录（建议不要放在临时下载目录中）。
-3. 双击运行 **`WinMacCalendar.exe`**，桌面右上角即会出现日历小组件，系统托盘也会出现日历图标。
+   - **`WinMacCalendar-v*-win-x64.zip`（推荐，开箱即用）**：自包含版本，内置 .NET 9 运行时与精简 SF Pro / 苹方字体；解压后根目录仅包含 **`WinMacCalendar.exe`**（轻量启动入口）与 **`app/`**（核心程序与运行库），双击根目录的 `WinMacCalendar.exe` 即可运行。
+   - **`WinMacCalendar-v*-win-x64-lite.zip`（轻量版）**：同样为极简两项根目录结构（`WinMacCalendar.exe` + `app/`），体积约 4 MB，需系统已安装 [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/9.0)。
+2. 将压缩包解压到你希望长期存放的目录（建议不要放在临时下载目录中）。解压后目录结构非常简洁：
+   ```text
+   WinMacCalendar/
+   ├── WinMacCalendar.exe   ← 轻量启动入口（双击即可启动）
+   └── app/                 ← 程序本体、运行库与内置字体（请勿删除或分离）
+   ```
+3. 双击运行根目录的 **`WinMacCalendar.exe`**，桌面右上角即会出现日历小组件，系统托盘也会出现日历图标。
 
 > **开机自启提示**：在「设置与布局 → 常规」中直接开启 **「开机自动启动」** 即可在登录桌面后自动启动。如果使用自定义脚本或任务计划程序，建议触发时机选择「用户登录时」。
 
@@ -106,10 +111,10 @@ macOS / iPadOS 风格的 Windows 桌面日历小组件，采用 WPF + .NET 9 轻
 
 #### 在 WinMacCalendar 中连接
 1. 右键桌面小组件（或双击系统托盘图标）打开 **「设置与布局」**。
-2. 切换到左侧 **「iCloud 与日历」**，点击 **「连接 iCloud 账户…」**。
+2. 切换到左侧 **「iCloud 与日历」**，点击 **「连接 iCloud 账户…」**（弹窗顶部也内置了 `https://account.apple.com` 一键直达链接）。
 3. 填写信息：
    - **Apple 账户邮箱**：输入你的 Apple 账户邮箱（支持主邮箱或 `@icloud.com` 邮箱）。
-   - **App 专用密码**：粘贴刚才生成的 `xxxx-xxxx-xxxx-xxxx` 专用密码。
+   - **App 专用密码**：粘贴刚才生成的 `xxxx-xxxx-xxxx-xxxx` 专用密码（输入框内置格式提示与实时校验）。
 4. 点击 **「验证账户」**，等待拉取云端日历列表后，勾选需要同步的日历并点击 **「保存选择」** 即可。
 
 > **常见提示**
@@ -156,7 +161,7 @@ macOS / iPadOS 风格的 Windows 桌面日历小组件，采用 WPF + .NET 9 轻
 1. **桌面钉住**：桌面小组件使用 `WS_EX_TOOLWINDOW` + `ShowActivated = false` + `DWMWA_EXCLUDED_FROM_PEEK`，参考 Rainmeter 双隐藏锚点方案配合 `EVENT_SYSTEM_FOREGROUND` 监听，精准识别系统「显示桌面」（`Win+D`）状态：平时位于 `HWND_BOTTOM`，进入显示桌面时自动置于最底层置顶窗口之后、抬升桌面之前；设置窗口与日程弹窗为独立普通前台窗口，不受底层小组件层级牵连。
 2. **轻量与低内存优化**：启用 WPF 进程级软件渲染（`RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly`）避免在 Intel 新核显上触发 `D3D9On12 → D3D12` 驱动预分配大块常驻缓冲，并配合静态复用画刷/控件模板、按需局部重绘、非重复历史 `.ics` 快速预筛与温和工作集整理。
 3. **字体策略**：
-   - `Resources/Fonts/`（约 3.5 MB）：无损子集化后的 `SF Pro`（数字/拉丁/符号）与 `PingFang SC`（GB2312 全部 6,763 个简体汉字 + 农历/标点），默认随程序打包至 `Fonts/`；极罕见生僻字由系统字体自动补齐。
+   - `Resources/Fonts/`（约 3.5 MB）：无损子集化后的 `SF Pro`（数字/拉丁/符号）与 `PingFang SC`（GB2312 全部 6,763 个简体汉字 + 农历/标点），随程序打包至 `app/Fonts/` 直接内存映射加载（零托管堆拷贝）；极罕见生僻字由系统字体自动补齐。
    - `SourceFonts/`：保留原始完整字体用于后续重新生成子集，**不打包进构建或发布产物**。
 
 ### 项目结构
@@ -186,6 +191,10 @@ WinMacCalendar/
 │   ├── Dates.cs                 — 农历月日与星期计算
 │   ├── CalendarSource.cs        — 日历源与色彩归一化
 │   └── Desktop.cs               — Win32 桌面双锚点钉住、DWM 外观、开机自启与内存整理
+├── Launcher/
+│   └── Launcher.cs              — 根目录轻量启动器（~15 KB，拉起 app/WinMacCalendar.exe 后立即退出）
+├── scripts/
+│   └── publish-layout.ps1       — 统一发布脚本（生成根目录仅含 WinMacCalendar.exe + app/ 的整洁结构）
 ├── Resources/
 │   ├── Calendar.ico             — 应用与托盘图标
 │   └── Fonts/                   — 精简子集字体（随构建与发布打包）
@@ -213,8 +222,8 @@ dotnet run --project tests/CalendarChecks.csproj
 dotnet run --project tests/CalendarChecks.csproj -- --desktop
 dotnet run --project tests/CalendarChecks.csproj -- --desktop-multi
 
-# 发布 win-x64 自包含版本
-dotnet publish WinMacCalendar.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -p:DebugSymbols=false -o publish/win-x64
+# 发布 win-x64 自包含版本（输出目录仅包含根目录 WinMacCalendar.exe 与 app/）
+pwsh -NoProfile -File scripts/publish-layout.ps1 -OutDir publish/win-x64 -SelfContained true
 ```
 
 发布完成后运行 `publish/win-x64/WinMacCalendar.exe` 即可启动桌面日历。
@@ -223,9 +232,9 @@ dotnet publish WinMacCalendar.csproj -c Release -r win-x64 --self-contained true
 
 仓库已内置 GitHub Actions 流水线（[.github/workflows/release.yml](.github/workflows/release.yml)）：
 
-- **推送标签自动发版**：更新 `WinMacCalendar.csproj` 中的版本号并提交后，打上 `v*` 标签并推送（如 `git tag -a v1.2.0 -m "v1.2.0" && git push origin v1.2.0`），GitHub 云端将自动编译并在 Releases 页面发布：
-  - `WinMacCalendar-<tag>-win-x64.zip`（自包含版，开箱即用）
-  - `WinMacCalendar-<tag>-win-x64-lite.zip`（轻量框架依赖版，需本机有 .NET 9 Desktop Runtime）
+- **推送标签自动发版**：更新 `WinMacCalendar.csproj` 中的版本号并提交后，打上 `v*` 标签并推送（如 `git tag -a v1.3.0 -m "v1.3.0" && git push origin v1.3.0`），GitHub 云端将自动编译并在 Releases 页面发布：
+  - `WinMacCalendar-<tag>-win-x64.zip`（自包含版，解压后仅含根目录 `WinMacCalendar.exe` 与 `app/`，开箱即用）
+  - `WinMacCalendar-<tag>-win-x64-lite.zip`（轻量框架依赖版，同样为 `WinMacCalendar.exe` + `app/` 结构，需本机有 .NET 9 Desktop Runtime）
   - `SHA256SUMS.txt`（SHA-256 校验和）
 - **手动重新触发**：也可在仓库 **Actions → Build & Release → Run workflow** 中输入已有标签名手动触发打包与附件更新。
 

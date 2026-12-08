@@ -10,6 +10,8 @@ internal static class WidgetFonts
     public static readonly FontFamily Text = Family("SF Pro Text");
     public static readonly FontFamily Ui = Family("SF Pro Text");
 
+    internal static Uri? FontsFolderUri => Folder;
+
     private static Uri? FindFolder()
     {
         var appFonts = Path.Combine(AppContext.BaseDirectory, "Fonts");
@@ -19,7 +21,7 @@ internal static class WidgetFonts
             if (!File.Exists(Path.Combine(dir.FullName, "WinMacCalendar.csproj"))) continue;
             var slim = Path.Combine(dir.FullName, "Resources", "Fonts");
             if (Directory.Exists(slim)) return new Uri(slim + Path.DirectorySeparatorChar);
-            var samples = Path.Combine(dir.FullName, "test", "fonts");
+            var samples = Path.Combine(dir.FullName, "SourceFonts");
             if (Directory.Exists(samples)) return new Uri(samples + Path.DirectorySeparatorChar);
             break;
         }

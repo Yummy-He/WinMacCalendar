@@ -66,23 +66,19 @@ jobs:
         shell: pwsh
         run: |
           $outDir = Join-Path $env:RUNNER_TEMP "artifacts/self-contained"
-          dotnet publish WinMacCalendar.csproj -c Release -r win-x64 --self-contained true `
-            -p:Version=${{ steps.meta.outputs.version }} `
-            -p:AssemblyVersion=${{ steps.meta.outputs.asm_version }} `
-            -p:FileVersion=${{ steps.meta.outputs.asm_version }} `
-            -p:DebugType=none -p:DebugSymbols=false `
-            -o $outDir
+          pwsh -NoProfile -File scripts/publish-layout.ps1 `
+            -OutDir $outDir `
+            -SelfContained true `
+            -Version ${{ steps.meta.outputs.version }}
 
       - name: Publish framework-dependent (win-x64)
         shell: pwsh
         run: |
           $outDir = Join-Path $env:RUNNER_TEMP "artifacts/framework-dependent"
-          dotnet publish WinMacCalendar.csproj -c Release -r win-x64 --self-contained false `
-            -p:Version=${{ steps.meta.outputs.version }} `
-            -p:AssemblyVersion=${{ steps.meta.outputs.asm_version }} `
-            -p:FileVersion=${{ steps.meta.outputs.asm_version }} `
-            -p:DebugType=none -p:DebugSymbols=false `
-            -o $outDir
+          pwsh -NoProfile -File scripts/publish-layout.ps1 `
+            -OutDir $outDir `
+            -SelfContained false `
+            -Version ${{ steps.meta.outputs.version }}
 
       - name: Package release archives & SHA256 checksums
         shell: pwsh
