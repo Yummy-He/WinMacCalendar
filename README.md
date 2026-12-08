@@ -2,9 +2,9 @@
 
 macOS / iPadOS 风格的 Windows 桌面日历小组件，采用 WPF + .NET 9 轻量原生方案构建，支持离线使用与 Apple iCloud CalDAV 双向增量同步。
 
-![七种桌面视图（浅色）](图片示例/桌面组件预览.png)
+![七种桌面视图（浅色）](Screenshots/桌面组件预览.png)
 
-[查看深色主题预览](图片示例/桌面组件预览-深色.png) · [查看无日程布局](图片示例/桌面组件预览-无日程.png) · [下载最新版本 (Releases)](https://github.com/Yummy-He/WinMacCalendar/releases/latest)
+[查看深色主题预览](Screenshots/桌面组件预览-深色.png) · [查看无日程布局](Screenshots/桌面组件预览-无日程.png) · [下载最新版本 (Releases)](https://github.com/Yummy-He/WinMacCalendar/releases/latest)
 
 ---
 
@@ -199,7 +199,7 @@ WinMacCalendar/
 │   ├── Calendar.ico             — 应用与托盘图标
 │   └── Fonts/                   — 精简子集字体（随构建与发布打包）
 ├── SourceFonts/                 — 原始完整字体归档（不打包进程序）
-├── 图片示例/                     — 七种视图浅色 / 深色 / 无日程预览图
+├── Screenshots/                 — 七种视图浅色 / 深色 / 无日程预览图
 ├── tests/                       — 单元测试、视图渲染校验与真实窗口交互测试
 └── .github/workflows/
     └── release.yml              — GitHub Actions 自动编译打包与发布 Release 流水线

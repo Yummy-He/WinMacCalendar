@@ -12,7 +12,7 @@
     <Product>WinMacCalendar</Product>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Resources/Calendar.ico</ApplicationIcon>
-    <DefaultItemExcludes>$(DefaultItemExcludes);.dotnet/**;.cli/**;.nuget/**;.verify/**;publish/**;SourceFonts/**;Launcher/**;scripts/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);.dotnet/**;.cli/**;.nuget/**;.verify/**;publish/**;SourceFonts/**;Screenshots/**;Launcher/**;scripts/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="CalendarChecks" />
