@@ -141,7 +141,7 @@ macOS / iPadOS 风格的 Windows 桌面日历小组件，采用 WPF + .NET 9 轻
 
 **关键实现约定**：
 1. **桌面钉住**：桌面小组件使用 `WS_EX_TOOLWINDOW` + `ShowActivated = false` + `DWMWA_EXCLUDED_FROM_PEEK`，参考 Rainmeter 双隐藏锚点方案配合 `EVENT_SYSTEM_FOREGROUND` 监听，精准识别系统「显示桌面」（`Win+D`）状态：平时位于 `HWND_BOTTOM`，进入显示桌面时自动置于最底层置顶窗口之后、抬升桌面之前；设置窗口与日程弹窗为独立普通前台窗口，不受底层小组件层级牵连。
-2. **轻量与低内存优化**：启用 WPF 进程级软件渲染（`RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly`）避免在 Intel 新核显上触发 `D3D9On12 → D3D12` 驱动大块常驻缓冲；通过 `runtimeconfig.template.json` 开启 .NET 9 `System.GC.ConserveMemory = 9` 与 `RetainVM = false`，配合时间线红线原地更新、共享 `SocketsHttpHandler` 连接池、SQLite 轻量元数据查询、日程缓存剥离原始 `.ics` 文本（编辑时按需查库）与按需压缩回收，长期后台运行托管堆稳态仅约 3.5–4 MB。
+2. **轻量与低内存优化**：启用 WPF 进程级软件渲染（`RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly`）避免在 Intel 新核显上触发 `D3D9On12 → D3D12` 驱动大块常驻缓冲；通过 `runtimeconfig.template.json` 开启 .NET 9 `System.GC.ConserveMemory = 9` 与 `RetainVM = false`，配合时间线红线原地更新、共享 `SocketsHttpHandler` 连接池、SQLite 轻量元数据查询、日程缓存剥离原始 `.ics` 文本（编辑时按需查库），并在整卡重绘进入 `ApplicationIdle` 空闲后自动回收并归还冷页。
 3. **字体策略**：
    - `Resources/Fonts/`（约 3.5 MB）：无损子集化后的 `SF Pro`（数字/拉丁/符号）与 `PingFang SC`（GB2312 全部 6,763 个简体汉字 + 农历/标点），随程序打包至 `app/Fonts/` 直接内存映射加载（零托管堆拷贝）；极罕见生僻字由系统字体自动补齐。
    - `SourceFonts/`：保留原始完整字体用于后续重新生成子集，**不打包进构建或发布产物**。
@@ -215,7 +215,7 @@ pwsh -NoProfile -File scripts/publish-layout.ps1 -OutDir publish/win-x64 -SelfCo
 
 仓库已内置 GitHub Actions 流水线（[.github/workflows/release.yml](.github/workflows/release.yml)）：
 
-- **推送标签自动发版**：更新 `WinMacCalendar.csproj` 中的版本号并提交后，打上 `v*` 标签并推送（如 `git tag -a v1.3.1 -m "v1.3.1" && git push origin v1.3.1`），GitHub 云端将自动编译并在 Releases 页面发布：
+- **推送标签自动发版**：更新 `WinMacCalendar.csproj` 中的版本号并提交后，打上 `v*` 标签并推送（如 `git tag -a v1.3.2 -m "v1.3.2" && git push origin v1.3.2`），GitHub 云端将自动编译并在 Releases 页面发布：
   - `WinMacCalendar-<tag>-win-x64.zip`（自包含版，解压后仅含根目录 `WinMacCalendar.exe` 与 `app/`，开箱即用）
   - `WinMacCalendar-<tag>-win-x64-lite.zip`（轻量框架依赖版，同样为 `WinMacCalendar.exe` + `app/` 结构，需本机有 .NET 9 Desktop Runtime）
   - `SHA256SUMS.txt`（SHA-256 校验和）

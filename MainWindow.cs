@@ -49,7 +49,7 @@ public sealed class MainWindow : Window
     private double cardOpacity = 1.0;
 
     private DateTime month = DateTime.Today, lastPaint, lastAttempt, nextMetadataRefresh, lastTrimUtc = DateTime.UtcNow;
-    private bool followToday = true, cacheDirty = true, modalOpen, isClosing;
+    private bool followToday = true, cacheDirty = true, modalOpen, isClosing, idleTrimScheduled;
     private bool? dark;
     private DateTime cacheFrom, cacheTo;
     private List<Entry> entries = [];
@@ -159,6 +159,7 @@ public sealed class MainWindow : Window
             if (dayOrThemeChanged)
             {
                 RenderAll();
+                ScheduleIdleTrim();
             }
             else if (now.Hour != lastPaint.Hour || now.Minute != lastPaint.Minute)
             {
@@ -197,8 +198,7 @@ public sealed class MainWindow : Window
                     }
                 }
                 if (repainted) lastPaint = now;
-                if (rebuiltVisualTree && settingsWindow == null)
-                    Desktop.TrimManagedMemoryIfNeeded();
+                if (rebuiltVisualTree) ScheduleIdleTrim();
             }
             if (now - lastAttempt >= TimeSpan.FromSeconds(60)) await Sync();
             if (DateTime.UtcNow - lastTrimUtc >= TimeSpan.FromMinutes(2) && settingsWindow == null)
@@ -222,7 +222,7 @@ public sealed class MainWindow : Window
             EnsureExtraWindowsShown();
             timer.Start();
             await Sync();
-            Desktop.TrimMemory();
+            ScheduleIdleTrim();
         };
 
         Closed += (_, _) =>
@@ -484,6 +484,19 @@ public sealed class MainWindow : Window
     {
         Desktop.Lower(this);
         foreach (var w in extraWindows.Values) Desktop.Lower(w);
+    }
+
+    private void ScheduleIdleTrim()
+    {
+        if (isClosing || modalOpen || settingsWindow != null || idleTrimScheduled) return;
+        idleTrimScheduled = true;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
+        {
+            idleTrimScheduled = false;
+            if (isClosing || modalOpen || settingsWindow != null) return;
+            lastTrimUtc = DateTime.UtcNow;
+            Desktop.TrimMemory();
+        });
     }
 
     private void EnsureExtraWindowsShown()
@@ -1116,7 +1129,7 @@ public sealed class MainWindow : Window
         {
             settingsWindow = null;
             LowerAll();
-            Desktop.TrimMemory();
+            ScheduleIdleTrim();
         };
         settingsWindow.Show();
         settingsWindow.Activate();
@@ -1460,6 +1473,7 @@ public sealed class MainWindow : Window
             {
                 cacheDirty = true;
                 RenderAll();
+                ScheduleIdleTrim();
             }
         }
     }
@@ -1702,6 +1716,7 @@ public sealed class MainWindow : Window
             {
                 cacheDirty = true;
                 RenderAll();
+                ScheduleIdleTrim();
             }
         }
     }
