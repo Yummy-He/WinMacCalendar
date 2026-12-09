@@ -86,6 +86,7 @@ internal static class Dialogs
         var window = new Window
         {
             Owner = ownerIsDesktopWidget ? null : owner,
+            Topmost = ownerIsDesktopWidget && Desktop.IsShowDesktop,
             Title = title,
             Width = width,
             SizeToContent = SizeToContent.Height,
@@ -118,6 +119,7 @@ internal static class Dialogs
         {
             if (e.Key == Key.Escape) { e.Handled = true; window.Close(); }
         };
+        window.Closed += (_, _) => window.Resources.MergedDictionaries.Clear();
         return window;
     }
 
@@ -896,11 +898,25 @@ internal static class Dialogs
             }
             catch (Exception ex) when (!cancel.IsCancellationRequested)
             {
-                bool isAuth = ex.Message.Contains("401", StringComparison.OrdinalIgnoreCase)
+                bool isDpapiFailure = typedSecret == "" && same
+                    && ex is System.Security.Cryptography.CryptographicException or FormatException;
+                bool isAuth = (ex is System.Net.Http.HttpRequestException hre && hre.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+                    || ex.Message.Contains("401", StringComparison.OrdinalIgnoreCase)
                     || ex.Message.Contains("Unauthorized", StringComparison.OrdinalIgnoreCase);
-                SetFeedback(isAuth
-                    ? "连接失败 · 账户验证未通过（401），请确认填写的是在 account.apple.com 新生成的有效 App 专用密码且已开启双重认证。"
-                    : "连接失败 · " + ex.Message, error: true);
+                if (isDpapiFailure)
+                {
+                    verifiedSecret = null;
+                    SetFeedback("已保存的专用密码无法在当前 Windows 账户下解密，请重新输入 App 专用密码并点击「刷新日历列表」。", error: true);
+                }
+                else if (isAuth)
+                {
+                    verifiedSecret = null;
+                    SetFeedback("连接失败 · 账户验证未通过（401），请确认填写的是在 account.apple.com 新生成的有效 App 专用密码且已开启双重认证。", error: true);
+                }
+                else
+                {
+                    SetFeedback("连接失败 · " + ex.Message, error: true);
+                }
             }
             catch (OperationCanceledException) { }
             finally

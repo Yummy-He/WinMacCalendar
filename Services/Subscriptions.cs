@@ -70,6 +70,16 @@ public static class SubscriptionClient
 {
     public const int MaxPayloadBytes = 10 * 1024 * 1024; // 10 MB safety limit
 
+    private static readonly SocketsHttpHandler SharedHandler = new()
+    {
+        AllowAutoRedirect = true,
+        MaxAutomaticRedirections = 5,
+        AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+        PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+        MaxConnectionsPerServer = 4
+    };
+
     public static string NormalizeUrl(string raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
@@ -112,14 +122,7 @@ public static class SubscriptionClient
         HttpMessageHandler? handler = null)
     {
         string url = NormalizeUrl(rawUrl);
-        using var http = new HttpClient(
-            handler ?? new HttpClientHandler
-            {
-                AllowAutoRedirect = true,
-                MaxAutomaticRedirections = 5,
-                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
-            },
-            disposeHandler: handler == null)
+        using var http = new HttpClient(handler ?? SharedHandler, disposeHandler: false)
         {
             Timeout = TimeSpan.FromSeconds(25)
         };
@@ -139,7 +142,7 @@ public static class SubscriptionClient
             return new SubscriptionFetchResult(
                 NotModified: true,
                 Ics: "",
-                Etag: response.Headers.ETag?.Tag ?? etag ?? "",
+                Etag: response.Headers.ETag?.ToString() ?? etag ?? "",
                 LastModified: response.Content.Headers.LastModified?.ToString("R") ?? lastModified ?? "",
                 DetectedName: "",
                 DetectedColor: null,
@@ -175,7 +178,7 @@ public static class SubscriptionClient
         string? detectedColor = cal.Properties.Get<string>("X-APPLE-CALENDAR-COLOR")?.Trim()
             ?? cal.Properties.Get<string>("COLOR")?.Trim();
 
-        string newEtag = response.Headers.ETag?.Tag ?? "";
+        string newEtag = response.Headers.ETag?.ToString() ?? "";
         string newLastMod = response.Content.Headers.LastModified?.ToString("R") ?? "";
         return new SubscriptionFetchResult(
             NotModified: false,

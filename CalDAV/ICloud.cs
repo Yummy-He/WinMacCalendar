@@ -172,6 +172,14 @@ public sealed class ICloud : IDisposable
         string tag = current.Headers.ETag?.ToString() ?? throw new InvalidDataException("事件缺少 ETag");
         db.Save(scope, new(item.Href, await current.Content.ReadAsStringAsync(ct), tag));
     }
+    private static bool IsExpiredSyncToken(HttpStatusCode status, string body)
+    {
+        if (status is not (HttpStatusCode.Forbidden or HttpStatusCode.Conflict) || string.IsNullOrWhiteSpace(body))
+            return false;
+        try { return XElement.Parse(body).Descendants(D + "valid-sync-token").Any(); }
+        catch { return false; }
+    }
+
     public async Task Sync(CalendarStore db, Account account, CloudCalendar calendar, CancellationToken ct)
     {
         var scope = account.ScopeFor(calendar);
@@ -182,7 +190,7 @@ public sealed class ICloud : IDisposable
             new XElement(D + "sync-level", 1), new XElement(D + "prop", new XElement(D + "getetag")));
         using var first = await Send("REPORT", collection, ct, Report(token).ToString(), "0");
         string content = await first.Content.ReadAsStringAsync(ct);
-        if (token.Length > 0 && first.StatusCode == HttpStatusCode.Forbidden && XElement.Parse(content).Descendants(D + "valid-sync-token").Any())
+        if (token.Length > 0 && IsExpiredSyncToken(first.StatusCode, content))
         {
             db.Set("token:" + scope, "");
             await Sync(db, account, calendar, ct);

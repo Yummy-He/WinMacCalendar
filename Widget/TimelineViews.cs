@@ -40,7 +40,7 @@ public sealed partial class CalendarCard
     private List<Entry> TimelineDay(DateTime day)
     {
         var nextDay = day.AddDays(1);
-        return entries.Where(e => e.On(day) || (!e.AllDay && e.Start >= nextDay && e.Start - e.Travel < nextDay))
+        return entries.Where(e => e.On(day) || (!e.AllDay && e.Start >= nextDay && e.Start - EffectiveTravel(e) < nextDay))
             .OrderByDescending(e => e.AllDay).ThenBy(e => e.Start).ToList();
     }
 
@@ -260,12 +260,12 @@ public sealed partial class CalendarCard
         return future;
     }
 
-    private static List<Entry> OverflowAfter(DateTime day, List<Entry> dayEntries, int endHour)
+    private List<Entry> OverflowAfter(DateTime day, List<Entry> dayEntries, int endHour)
     {
         var cutoff = day.AddHours(endHour);
         var nextDay = day.AddDays(1);
         return dayEntries
-            .Where(e => !e.AllDay && e.Start < nextDay && e.Start - e.Travel >= cutoff)
+            .Where(e => !e.AllDay && e.Start < nextDay && e.Start - EffectiveTravel(e) >= cutoff)
             .OrderBy(e => e.Start)
             .ToList();
     }
@@ -279,7 +279,7 @@ public sealed partial class CalendarCard
         return strip;
     }
 
-    private static (int Start, int End) FutureHours(DateTime[] dates, List<List<Entry>> groups)
+    private (int Start, int End) FutureHours(DateTime[] dates, List<List<Entry>> groups)
     {
         var perDay = new List<List<(double StartHour, double EndHour)>>();
         for (int i = 0; i < dates.Length; i++)
@@ -288,7 +288,7 @@ public sealed partial class CalendarCard
             var list = new List<(double, double)>();
             foreach (var ev in groups[i].Where(e => !e.AllDay && e.Start < nextDay))
             {
-                double s = Math.Max(0, (ev.Start - ev.Travel - dates[i]).TotalHours);
+                double s = Math.Max(0, (ev.Start - EffectiveTravel(ev) - dates[i]).TotalHours);
                 double eHour = Math.Min(24, (ev.End - dates[i]).TotalHours);
                 list.Add((s, eHour));
             }
@@ -422,8 +422,9 @@ public sealed partial class CalendarCard
 
         var shape = new Border { CornerRadius = new CornerRadius(4.5), Background = colors.Wash, Child = rows };
         string name = ev.Source.Name + " · " + ev.Title + " · " + ev.TimeRange;
-        if (ev.Travel > TimeSpan.Zero)
-            name += $" · {(ev.Start - ev.Travel):HH:mm} 出发（行程 {(int)ev.Travel.TotalMinutes} 分钟）";
+        var effectiveTravel = EffectiveTravel(ev);
+        if (effectiveTravel > TimeSpan.Zero)
+            name += $" · {(ev.Start - effectiveTravel):HH:mm} 出发（行程 {(int)effectiveTravel.TotalMinutes} 分钟）";
         if (!string.IsNullOrWhiteSpace(ev.Location))
             name += " · " + ev.Location;
         var button = Tap(shape, name, () => openEvent(ev), highlightBackground: false, radius: 4.5, tooltip: BuildEventToolTip(ev));
@@ -441,8 +442,8 @@ public sealed partial class CalendarCard
         if (step <= 0 || canvas.ActualWidth <= gutter) return;
         var from = date.AddHours(start);
         var until = date.AddHours(end);
-        var events = all.Where(e => !e.AllDay && e.Start - e.Travel < until && (e.End > from || e.Start == from))
-            .OrderBy(e => e.Start - e.Travel).ToList();
+        var events = all.Where(e => !e.AllDay && e.Start - EffectiveTravel(e) < until && (e.End > from || e.Start == from))
+            .OrderBy(e => e.Start - EffectiveTravel(e)).ToList();
 
         int index = 0;
         while (index < events.Count)
@@ -453,16 +454,18 @@ public sealed partial class CalendarCard
             do
             {
                 var ev = events[index++];
-                int lane = ends.FindIndex(t => t <= ev.Start - ev.Travel);
+                var evTravel = EffectiveTravel(ev);
+                int lane = ends.FindIndex(t => t <= ev.Start - evTravel);
                 if (lane < 0) { lane = ends.Count; ends.Add(ev.End); } else ends[lane] = ev.End;
                 group.Add((ev, lane));
                 if (ev.End > boundary) boundary = ev.End;
-            } while (index < events.Count && events[index].Start - events[index].Travel < boundary);
+            } while (index < events.Count && events[index].Start - EffectiveTravel(events[index]) < boundary);
 
             double width = (canvas.ActualWidth - gutter) / ends.Count;
             foreach (var (ev, lane) in group)
             {
-                double top = Math.Max(0, (ev.Start - ev.Travel - from).TotalHours) * step + TickOffset;
+                var evTravel = EffectiveTravel(ev);
+                double top = Math.Max(0, (ev.Start - evTravel - from).TotalHours) * step + TickOffset;
                 double bottom = Math.Min(end - start, (ev.End - from).TotalHours) * step + TickOffset;
                 double rawHeight = bottom - top;
                 double height = ev.End > from && ev.Start < until ? Math.Max(16, rawHeight) : Math.Max(4, rawHeight);

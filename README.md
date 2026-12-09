@@ -217,7 +217,7 @@ pwsh -NoProfile -File scripts/publish-layout.ps1 -OutDir publish/win-x64 -SelfCo
 
 仓库已内置 GitHub Actions 流水线（[.github/workflows/release.yml](.github/workflows/release.yml)）：
 
-- **推送标签自动发版**：更新 `WinMacCalendar.csproj` 中的版本号并提交后，打上 `v*` 标签并推送（如 `git tag -a v1.3.2 -m "v1.3.2" && git push origin v1.3.2`），GitHub 云端将自动编译并在 Releases 页面发布：
+- **推送标签自动发版**：更新 `WinMacCalendar.csproj` 中的版本号并提交后，打上 `v*` 标签并推送（如 `git tag -a v1.3.3 -m "v1.3.3" && git push origin v1.3.3`），GitHub 云端将自动编译并在 Releases 页面发布：
   - `WinMacCalendar-<tag>-win-x64.zip`（自包含版，解压后仅含根目录 `WinMacCalendar.exe` 与 `app/`，开箱即用）
   - `WinMacCalendar-<tag>-win-x64-lite.zip`（轻量框架依赖版，同样为 `WinMacCalendar.exe` + `app/` 结构，需本机有 .NET 9 Desktop Runtime）
   - `SHA256SUMS.txt`（SHA-256 校验和）

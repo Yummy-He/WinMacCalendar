@@ -57,7 +57,7 @@ public sealed class MainWindow : Window
     private string syncDetail = "";
     private int recoveryScheduled;
     private readonly Dictionary<string, int> readErrors = new();
-    private readonly HashSet<string> hidden;
+    private readonly HashSet<string> hidden = new();
 
     private WidgetInstance Primary => widgets[0];
     internal WidgetInstance GridAnchor => widgets.FirstOrDefault(w => w.Id == gridAnchorId) ?? Primary;
@@ -89,32 +89,7 @@ public sealed class MainWindow : Window
         ShowActivated = false;
         WindowStartupLocation = WindowStartupLocation.Manual;
 
-        if (!Enum.TryParse(store.Get("theme"), out themePreference) || !Enum.IsDefined(themePreference))
-            themePreference = ThemePreference.System;
-        if (!Enum.TryParse(store.Get("travelMode"), out travelMode) || !Enum.IsDefined(travelMode))
-            travelMode = TravelDisplayMode.TodayOnly;
-        monthDots = store.Get("monthDots") == "1";
-        showLunar = store.Get("showLunar") != "0";
-        uniformScale = store.Get("uniformScale") != "0";
-        snapToGrid = store.Get("snapToGrid") != "0";
-        gridAnchorId = store.Get("gridAnchorId");
-        if (double.TryParse(store.Get("globalScale"), CultureInfo.InvariantCulture, out var gs) && double.IsFinite(gs))
-            globalScale = Math.Clamp(gs, 0.60, 1.30);
-        if (double.TryParse(store.Get("opacity"), CultureInfo.InvariantCulture, out var op) && double.IsFinite(op))
-            cardOpacity = Math.Clamp(op, 0.75, 1.0);
-
-        LoadWidgets();
-
-        var saved = store.Get("account");
-        account = Account.Load(saved);
-        LoadSubscriptions();
-        string filter = store.Get("hiddenCalendars");
-        hidden = filter == "" ? new() : JsonSerializer.Deserialize<HashSet<string>>(filter) ?? new();
-        if (filter == "" && account != null)
-        {
-            if (store.Get("source") == "cloud") hidden.Add(CalendarStore.Local);
-            else foreach (var calendar in account.Calendars) hidden.Add(account.ScopeFor(calendar));
-        }
+        LoadPreferencesAndStateFromStore(applyLegacySourceMigration: true);
 
         using var iconStream = Application.GetResourceStream(new Uri("/WinMacCalendar;component/Resources/Calendar.ico", UriKind.Relative)).Stream;
         using var icon = new System.Drawing.Icon(iconStream, 32, 32);
@@ -169,7 +144,6 @@ public sealed class MainWindow : Window
                 bool eventEndedThisMinute = entries.Any(e => !e.AllDay && e.End > lastPaint && e.End <= now);
                 bool hourChanged = now.Hour != lastPaint.Hour;
                 bool timelineWindowShifted = hourChanged && now.Hour <= 20;
-                bool repainted = false;
                 bool rebuiltVisualTree = false;
                 foreach (var cfg in widgets)
                 {
@@ -181,23 +155,21 @@ public sealed class MainWindow : Window
                             && renderedCards.TryGetValue(cfg.Id, out var existing)
                             && existing.UpdateTimeIndicator(now))
                         {
-                            repainted = true;
+                            // Red indicator moved in-place; no full visual tree rebuild needed.
                         }
                         else
                         {
                             RenderWidget(cfg, WindowFor(cfg), now);
-                            repainted = true;
                             rebuiltVisualTree = true;
                         }
                     }
                     else if (isAgendaOrSummary && eventEndedThisMinute)
                     {
                         RenderWidget(cfg, WindowFor(cfg), now);
-                        repainted = true;
                         rebuiltVisualTree = true;
                     }
                 }
-                if (repainted) lastPaint = now;
+                lastPaint = now;
                 if (rebuiltVisualTree) ScheduleIdleTrim();
             }
             if (now - lastAttempt >= TimeSpan.FromSeconds(60)) await Sync();
@@ -252,6 +224,48 @@ public sealed class MainWindow : Window
             trayIcon.Dispose();
             store.Dispose();
         };
+    }
+
+    private void LoadPreferencesAndStateFromStore(bool applyLegacySourceMigration)
+    {
+        if (!Enum.TryParse(store.Get("theme"), out themePreference) || !Enum.IsDefined(themePreference))
+            themePreference = ThemePreference.System;
+        if (!Enum.TryParse(store.Get("travelMode"), out travelMode) || !Enum.IsDefined(travelMode))
+            travelMode = TravelDisplayMode.TodayOnly;
+        monthDots = store.Get("monthDots") == "1";
+        showLunar = store.Get("showLunar") != "0";
+        uniformScale = store.Get("uniformScale") != "0";
+        snapToGrid = store.Get("snapToGrid") != "0";
+        gridAnchorId = store.Get("gridAnchorId");
+        globalScale = 1.0;
+        cardOpacity = 1.0;
+        if (double.TryParse(store.Get("globalScale"), CultureInfo.InvariantCulture, out var gs) && double.IsFinite(gs))
+            globalScale = Math.Clamp(gs, 0.60, 1.30);
+        if (double.TryParse(store.Get("opacity"), CultureInfo.InvariantCulture, out var op) && double.IsFinite(op))
+            cardOpacity = Math.Clamp(op, 0.75, 1.0);
+
+        LoadWidgets();
+
+        try { account = Account.Load(store.Get("account")); }
+        catch { account = null; }
+        LoadSubscriptions();
+
+        hidden.Clear();
+        string filter = store.Get("hiddenCalendars");
+        if (filter != "")
+        {
+            try
+            {
+                foreach (var s in JsonSerializer.Deserialize<HashSet<string>>(filter) ?? [])
+                    hidden.Add(s);
+            }
+            catch { }
+        }
+        else if (applyLegacySourceMigration && account != null)
+        {
+            if (store.Get("source") == "cloud") hidden.Add(CalendarStore.Local);
+            else foreach (var calendar in account.Calendars) hidden.Add(account.ScopeFor(calendar));
+        }
     }
 
     private void LoadWidgets()
@@ -370,16 +384,28 @@ public sealed class MainWindow : Window
         return used;
     }
 
-    private bool FitsAtGridCell(int col, int row, WidgetInstance cfg, HashSet<(int Col, int Row)> occupied)
+    private static bool OverlapsOccupied(int col, int row, WidgetInstance cfg, HashSet<(int Col, int Row)> occupied)
     {
         var (cols, rows) = cfg.GridSpan;
         for (int c = col; c < col + cols; c++)
             for (int r = row; r < row + rows; r++)
-                if (occupied.Contains((c, r))) return false;
+                if (occupied.Contains((c, r))) return true;
+        return false;
+    }
+
+    private bool FitsAtGridCell(int col, int row, WidgetInstance cfg, HashSet<(int Col, int Row)> occupied)
+    {
+        if (OverlapsOccupied(col, row, cfg, occupied)) return false;
 
         var (px, py) = GridCellToPixels(col, row);
         var size = cfg.EffectiveSize(uniformScale, globalScale);
-        var work = SystemParameters.WorkArea;
+        double cx = px + size.Width / 2.0;
+        double cy = py + size.Height / 2.0;
+        double vx = SystemParameters.VirtualScreenLeft, vy = SystemParameters.VirtualScreenTop;
+        double vr = vx + SystemParameters.VirtualScreenWidth, vb = vy + SystemParameters.VirtualScreenHeight;
+        if (cx < vx || cx > vr || cy < vy || cy > vb) return false;
+
+        var work = Desktop.GetWorkAreaForDipPoint(cx, cy);
         return px >= work.Left - 4 && py >= work.Top - 4
             && px + size.Width <= work.Right + 4 && py + size.Height <= work.Bottom + 4;
     }
@@ -398,6 +424,20 @@ public sealed class MainWindow : Window
                 int c = targetCol + dc;
                 int r = targetRow + dr;
                 if (!FitsAtGridCell(c, r, cfg, occupied)) continue;
+                double dist = dc * dc + dr * dr;
+                if (dist < bestDist) { bestDist = dist; best = (c, r); }
+            }
+        }
+        if (best != null) return best.Value;
+
+        // Secondary fallback: avoid overlapping existing widgets even if the display work area is tight.
+        for (int dr = -6; dr <= 6; dr++)
+        {
+            for (int dc = -8; dc <= 8; dc++)
+            {
+                int c = targetCol + dc;
+                int r = targetRow + dr;
+                if (OverlapsOccupied(c, r, cfg, occupied)) continue;
                 double dist = dc * dc + dr * dr;
                 if (dist < bestDist) { bestDist = dist; best = (c, r); }
             }
@@ -456,6 +496,17 @@ public sealed class MainWindow : Window
                     double d = dc * dc + dr * dr;
                     if (d < bestDist) { bestDist = d; best = (c, r); }
                 }
+            if (best == null)
+            {
+                for (int dr = -6; dr <= 6; dr++)
+                    for (int dc = -8; dc <= 8; dc++)
+                    {
+                        int c = tCol + dc, r = tRow + dr;
+                        if (OverlapsOccupied(c, r, cfg, placed)) continue;
+                        double d = dc * dc + dr * dr;
+                        if (d < bestDist) { bestDist = d; best = (c, r); }
+                    }
+            }
             var (fc, fr) = best ?? (tCol, tRow);
             var (cols, rows) = cfg.GridSpan;
             for (int c = fc; c < fc + cols; c++)
@@ -920,7 +971,15 @@ public sealed class MainWindow : Window
         menu.Items.Add(new Separator());
         menu.Items.Add(Item("退出桌面日历", Close));
 
-        menu.Closed += (_, _) => Dispatcher.BeginInvoke(CloseTrayMenuHost);
+        menu.Closed += (_, _) =>
+        {
+            menu.Resources.MergedDictionaries.Clear();
+            Dispatcher.BeginInvoke(() =>
+            {
+                CloseTrayMenuHost();
+                ScheduleIdleTrim();
+            });
+        };
         hostWin.Deactivated += (_, _) => { if (menu.IsOpen) menu.IsOpen = false; };
         menu.Placement = PlacementMode.MousePoint;
         menu.IsOpen = true;
@@ -1003,7 +1062,11 @@ public sealed class MainWindow : Window
         menu.Closed += (_, _) =>
         {
             target.Deactivated -= onDeactivated;
+            if (target.ContextMenu == menu) target.ContextMenu = null;
+            menu.PlacementTarget = null;
+            menu.Resources.MergedDictionaries.Clear();
             Desktop.Lower(target);
+            ScheduleIdleTrim();
         };
 
         target.Activate();
@@ -1125,8 +1188,10 @@ public sealed class MainWindow : Window
         };
 
         settingsWindow = new SettingsWindow(null, host);
+        var swRef = settingsWindow;
         settingsWindow.Closed += (_, _) =>
         {
+            swRef.Resources.MergedDictionaries.Clear();
             settingsWindow = null;
             LowerAll();
             ScheduleIdleTrim();
@@ -1157,7 +1222,7 @@ public sealed class MainWindow : Window
             int choice = Dialogs.Choice(
                 ownerWindow,
                 "目标位置已有缓存",
-                $"所选目录中已存在日历缓存文件：\n{candidateDb}\n\n请选择处理方式：",
+                $"所选目录中已存在日历缓存文件：\n{candidateDb}\n\n请选择处理方式（选择「使用目标已有数据」时，原目录中的旧缓存文件将保留在原处不被删除）：",
                 "使用目标已有数据",
                 "用当前数据覆盖",
                 IsDark);
@@ -1175,26 +1240,7 @@ public sealed class MainWindow : Window
             if (useExistingTarget)
             {
                 // Reload preferences, widgets, account, and calendar filters from the adopted database.
-                if (!Enum.TryParse(store.Get("theme"), out themePreference) || !Enum.IsDefined(themePreference))
-                    themePreference = ThemePreference.System;
-                if (!Enum.TryParse(store.Get("travelMode"), out travelMode) || !Enum.IsDefined(travelMode))
-                    travelMode = TravelDisplayMode.TodayOnly;
-                monthDots = store.Get("monthDots") == "1";
-                showLunar = store.Get("showLunar") != "0";
-                uniformScale = store.Get("uniformScale") != "0";
-                snapToGrid = store.Get("snapToGrid") != "0";
-                gridAnchorId = store.Get("gridAnchorId");
-                if (double.TryParse(store.Get("globalScale"), CultureInfo.InvariantCulture, out var gs) && double.IsFinite(gs))
-                    globalScale = Math.Clamp(gs, 0.60, 1.30);
-                if (double.TryParse(store.Get("opacity"), CultureInfo.InvariantCulture, out var op) && double.IsFinite(op))
-                    cardOpacity = Math.Clamp(op, 0.75, 1.0);
-                account = Account.Load(store.Get("account"));
-                LoadSubscriptions();
-                string filter = store.Get("hiddenCalendars");
-                hidden.Clear();
-                if (filter != "")
-                    foreach (var s in JsonSerializer.Deserialize<HashSet<string>>(filter) ?? []) hidden.Add(s);
-                LoadWidgets();
+                LoadPreferencesAndStateFromStore(applyLegacySourceMigration: false);
                 EnsureExtraWindowsShown();
                 foreach (var w in widgets) ApplyGeometry(w, WindowFor(w), saveAfter: false);
             }
@@ -1236,7 +1282,36 @@ public sealed class MainWindow : Window
         if (account == null) return false;
         var kept = next?.Calendars.Select(next.ScopeFor).ToHashSet() ?? new HashSet<string>();
         return account.Calendars.Select(account.ScopeFor).Any(scope =>
-            !kept.Contains(scope) && store.List(scope).Any(r => r.Pending != ""));
+            !kept.Contains(scope) && store.ListPending(scope).Count > 0);
+    }
+
+    private async Task ApplyAccountTransitionAsync(List<string> removedScopes, bool triggerSync)
+    {
+        if (isClosing) return;
+        activeSync?.Cancel();
+        try
+        {
+            await syncLock.WaitAsync(closing.Token);
+            try
+            {
+                if (removedScopes.Count > 0)
+                {
+                    foreach (var scope in removedScopes)
+                    {
+                        store.RemoveScope(scope);
+                        store.RemoveSetting("token:" + scope);
+                        hidden.Remove(scope);
+                    }
+                    store.Set("hiddenCalendars", JsonSerializer.Serialize(hidden));
+                    cacheDirty = true;
+                    RenderAll();
+                }
+            }
+            finally { syncLock.Release(); }
+
+            if (triggerSync && !isClosing) await Sync();
+        }
+        catch (OperationCanceledException) when (isClosing) { }
     }
 
     private bool ConnectFrom(Window ownerWindow)
@@ -1248,8 +1323,12 @@ public sealed class MainWindow : Window
             Dialogs.Alert(ownerWindow, "iCloud 日历", "当前日历有待上传的更改，请先同步后再切换账户或日历。", IsDark);
             return false;
         }
+        var oldScopes = account?.Calendars.Select(account.ScopeFor).ToList() ?? [];
+        var keptScopes = newAccount.Calendars.Select(newAccount.ScopeFor).ToHashSet();
+        var removedScopes = oldScopes.Where(s => !keptScopes.Contains(s)).ToList();
+
         activeSync?.Cancel();
-        if (account == null && !store.List(CalendarStore.Local).Any()) hidden.Add(CalendarStore.Local);
+        if (account == null && !store.HasResources(CalendarStore.Local)) hidden.Add(CalendarStore.Local);
         account = newAccount;
         store.Set("account", JsonSerializer.Serialize(account));
         foreach (var c in account.Calendars) hidden.Remove(account.ScopeFor(c));
@@ -1258,7 +1337,7 @@ public sealed class MainWindow : Window
         syncDetail = "";
         lastAttempt = DateTime.MinValue;
         nextMetadataRefresh = DateTime.UtcNow.AddHours(1);
-        _ = Sync();
+        _ = ApplyAccountTransitionAsync(removedScopes, triggerSync: true);
         return true;
     }
 
@@ -1270,6 +1349,7 @@ public sealed class MainWindow : Window
             Dialogs.Alert(settingsWindow ?? (Window)this, "iCloud 日历", "还有待上传的更改，请在同步完成后断开连接。", IsDark);
             return;
         }
+        var removedScopes = account.Calendars.Select(account.ScopeFor).ToList();
         activeSync?.Cancel();
         account = null;
         syncText = "等待同步";
@@ -1277,6 +1357,7 @@ public sealed class MainWindow : Window
         store.Set("account", "");
         hidden.Remove(CalendarStore.Local);
         SaveFilter();
+        _ = ApplyAccountTransitionAsync(removedScopes, triggerSync: false);
     }
 
     private void OpenDay(DateTime date)
@@ -1300,6 +1381,7 @@ public sealed class MainWindow : Window
         {
             modalOpen = false;
             LowerAll();
+            if (!edit) ScheduleIdleTrim();
         }
         if (edit) Edit(date, selected);
     }
@@ -1354,6 +1436,7 @@ public sealed class MainWindow : Window
         {
             modalOpen = false;
             LowerAll();
+            ScheduleIdleTrim();
         }
         await Sync();
     }
@@ -1502,13 +1585,16 @@ public sealed class MainWindow : Window
                     ct);
                 ct.ThrowIfCancellationRequested();
 
+                int idx = subscriptions.FindIndex(s => s.Id == sub.Id);
+                if (idx < 0) continue;
+
                 CalendarSubscription updated;
                 if (fetched.NotModified)
                 {
-                    updated = sub with
+                    updated = subscriptions[idx] with
                     {
-                        Etag = string.IsNullOrWhiteSpace(fetched.Etag) ? sub.Etag : fetched.Etag,
-                        LastModified = string.IsNullOrWhiteSpace(fetched.LastModified) ? sub.LastModified : fetched.LastModified,
+                        Etag = string.IsNullOrWhiteSpace(fetched.Etag) ? subscriptions[idx].Etag : fetched.Etag,
+                        LastModified = string.IsNullOrWhiteSpace(fetched.LastModified) ? subscriptions[idx].LastModified : fetched.LastModified,
                         LastSyncedUtc = DateTime.UtcNow,
                         LastError = ""
                     };
@@ -1516,7 +1602,7 @@ public sealed class MainWindow : Window
                 else
                 {
                     store.Save(sub.Scope, new("feed.ics", fetched.Ics, fetched.Etag, ""));
-                    updated = sub with
+                    updated = subscriptions[idx] with
                     {
                         Etag = fetched.Etag,
                         LastModified = fetched.LastModified,
@@ -1527,15 +1613,15 @@ public sealed class MainWindow : Window
                     cacheDirty = true;
                 }
 
-                int idx = subscriptions.FindIndex(s => s.Id == sub.Id);
-                if (idx >= 0) { subscriptions[idx] = updated; metaChanged = true; }
+                subscriptions[idx] = updated;
+                metaChanged = true;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                failures.Add((sub.Name, ex));
                 int idx = subscriptions.FindIndex(s => s.Id == sub.Id);
                 if (idx >= 0)
                 {
+                    failures.Add((sub.Name, ex));
                     subscriptions[idx] = subscriptions[idx] with { LastError = SummarizeSyncError(ex) };
                     metaChanged = true;
                 }

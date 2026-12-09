@@ -127,5 +127,29 @@ internal static partial class Program
             Check(!cardObj.UpdateTimeIndicator(Day.AddDays(1).AddHours(13).AddMinutes(20)),
                 $"{variant} 跨天时应返回 false 以触发完整重绘");
         }
+
+        // Regression [P1-7]: TravelDisplayMode.Never must hide travel dots/segment and tooltip travel text in timelines.
+        foreach (var variant in new[] { Variant.ShortTimeline, Variant.Week })
+        {
+            var size = CalendarCard.Sizes[(int)variant];
+            var card = new CalendarCard(variant, Day, Day.AddHours(8), [lesson],
+                _ => { }, _ => { }, _ => { }, () => { }, false,
+                travelMode: TravelDisplayMode.Never).Root;
+            card.Measure(size);
+            card.Arrange(new Rect(size));
+            card.UpdateLayout();
+
+            var block = Tree(card).OfType<Button>().Single(b => AutomationProperties.GetName(b).Contains(lesson.Title));
+            var plot = (Canvas)VisualTreeHelper.GetParent(block);
+            var ticks = plot.Children.OfType<Border>().Select(Canvas.GetTop).ToList();
+            double hour = ticks[1] - ticks[0];
+            double top = Canvas.GetTop(block);
+            Check(Math.Abs(top - (ticks[0] + hour * 55 / 60)) < 0.01,
+                $"{variant} 关闭行程提示后日程块应直接对齐 08:55 起点（而非 08:40）");
+            Check(!Tree(block).OfType<Ellipse>().Any(e => Math.Abs(e.Width - 2.5) < 0.01),
+                $"{variant} 关闭行程提示后不应绘制行程虚线圆点");
+            Check(!AutomationProperties.GetName(block).Contains("行程"),
+                $"{variant} 关闭行程提示后辅助名称不应包含行程文案");
+        }
     }
 }

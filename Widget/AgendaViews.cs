@@ -77,9 +77,14 @@ public sealed partial class CalendarCard
         return colors;
     }
 
+    private TimeSpan EffectiveTravel(Entry ev) =>
+        !ev.AllDay && ev.Travel > TimeSpan.Zero && travelMode != TravelDisplayMode.Never
+            ? ev.Travel
+            : TimeSpan.Zero;
+
     private bool ShouldShowTravelRow(Entry ev, bool isCompactFuture)
     {
-        if (ev.AllDay || ev.Travel <= TimeSpan.Zero) return false;
+        if (EffectiveTravel(ev) <= TimeSpan.Zero) return false;
         return travelMode switch
         {
             TravelDisplayMode.Never => false,
@@ -384,8 +389,9 @@ public sealed partial class CalendarCard
         stack.Children.Add(headRow);
 
         string timeText = ev.AllDay ? AllDayRange(ev) : ev.TimeRange;
-        if (!ev.AllDay && ev.Travel > TimeSpan.Zero)
-            timeText += $" · {(ev.Start - ev.Travel):HH:mm} 出发（行程 {(int)ev.Travel.TotalMinutes} 分钟）";
+        var travel = EffectiveTravel(ev);
+        if (travel > TimeSpan.Zero)
+            timeText += $" · {(ev.Start - travel):HH:mm} 出发（行程 {(int)travel.TotalMinutes} 分钟）";
         var timeBlock = Text(timeText, 11.5, muted);
         timeBlock.TextWrapping = TextWrapping.Wrap;
         timeBlock.TextTrimming = TextTrimming.None;

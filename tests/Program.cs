@@ -47,6 +47,63 @@ internal static partial class Program
         Check(series.Count == 3 && series.All(e => !e.Editable), "重复日程展开及编辑保护");
         var changed = Events.Write(examples[0], "变更后的日程", Day, Day.AddDays(1), true);
         Check(Events.Expand(examples[0] with { Ics = changed }, Day, Day.AddDays(1)).Single().AllDay, "定时转全天");
+
+        // Regression [P0-1]: VTIMEZONE DTSTART/RRULE must not pollute MightIntersect prefilter.
+        string tzInstantIcs = $"""
+            BEGIN:VCALENDAR
+            VERSION:2.0
+            BEGIN:VTIMEZONE
+            TZID:Asia/Shanghai
+            BEGIN:STANDARD
+            DTSTART:19890917T020000
+            TZOFFSETFROM:+0900
+            TZOFFSETTO:+0800
+            END:STANDARD
+            END:VTIMEZONE
+            BEGIN:VEVENT
+            UID:tz-instant-1
+            SUMMARY:无结束时间瞬时日程
+            DTSTART;TZID=Asia/Shanghai:{Day.AddDays(1):yyyyMMdd}T100000
+            END:VEVENT
+            END:VCALENDAR
+            """;
+        Check(Events.Expand(new Resource("tz-instant.ics", tzInstantIcs), Day, Day.AddDays(7)).Count == 1,
+            "带 VTIMEZONE 且无 DTEND/DURATION 的未来瞬时日程不得被预筛误杀");
+
+        string BuildDstSingleEvent(DateTime when, string uid) => $"""
+            BEGIN:VCALENDAR
+            VERSION:2.0
+            BEGIN:VTIMEZONE
+            TZID:America/New_York
+            BEGIN:DAYLIGHT
+            DTSTART:20070311T020000
+            RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU
+            TZOFFSETFROM:-0500
+            TZOFFSETTO:-0400
+            END:DAYLIGHT
+            BEGIN:STANDARD
+            DTSTART:20071104T020000
+            RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU
+            TZOFFSETFROM:-0400
+            TZOFFSETTO:-0500
+            END:STANDARD
+            END:VTIMEZONE
+            BEGIN:VEVENT
+            UID:{uid}
+            SUMMARY:夏令时单次日程
+            DTSTART;TZID=America/New_York:{when:yyyyMMdd}T100000
+            DTEND;TZID=America/New_York:{when:yyyyMMdd}T110000
+            END:VEVENT
+            END:VCALENDAR
+            """;
+        var dstPast = new Resource("dst-past.ics", BuildDstSingleEvent(Day.AddYears(-1), "dst-past-1"));
+        var dstFuture = new Resource("dst-future.ics", BuildDstSingleEvent(Day.AddYears(1), "dst-future-1"));
+        Check(Events.Expand(dstPast, Day, Day.AddDays(32)).Count == 0, "1 年前夏令时单次日程在当前窗口应返回 0");
+        Check(Events.Expand(dstFuture, Day, Day.AddDays(32)).Count == 0, "1 年后夏令时单次日程在当前窗口应返回 0");
+        var dstPastInRange = Events.Expand(dstPast, Day.AddYears(-1).AddDays(-2), Day.AddYears(-1).AddDays(2));
+        var dstFutureInRange = Events.Expand(dstFuture, Day.AddYears(1).AddDays(-2), Day.AddYears(1).AddDays(2));
+        Check(dstPastInRange.Count == 1 && dstPastInRange[0].Editable, "1 年前夏令时单次日程在目标窗口应正常展开且可编辑");
+        Check(dstFutureInRange.Count == 1 && dstFutureInRange[0].Editable, "1 年后夏令时单次日程在目标窗口应正常展开且可编辑");
         foreach (string host in new[] { "caldav.icloud.com", "p01-caldav.icloud.com.cn" })
             SyncChecks(examples[0].Ics, host).GetAwaiter().GetResult();
         var travel = FileAt("测试日程 2（有行程时间）", Day.AddHours(20), Day.AddHours(21));
@@ -114,7 +171,7 @@ internal static partial class Program
             {
                 Content = new StringContent(sampleHolidayIcs, Encoding.UTF8, "text/calendar")
             };
-            resp.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"v1-holiday\"");
+            resp.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"v1-holiday\"", isWeak: true);
             return resp;
         });
         replies.Enqueue(req =>
@@ -128,16 +185,16 @@ internal static partial class Program
             "webcal://calendars.icloud.com/holidays/cn_zh.ics",
             ct: default,
             handler: server).GetAwaiter().GetResult();
-        Check(!fetched.NotModified && fetched.DetectedName == "中国大陆节假日" && fetched.EventCount == 2,
-            "首次抓取应解析出日历名称和事件数");
+        Check(!fetched.NotModified && fetched.DetectedName == "中国大陆节假日" && fetched.EventCount == 2 && fetched.Etag == "W/\"v1-holiday\"",
+            $"首次抓取应解析出日历名称、事件数并保留 Weak ETag（实际 ETag={fetched.Etag}）");
 
         var notMod = SubscriptionClient.FetchAsync(
             "https://calendars.icloud.com/holidays/cn_zh.ics",
             etag: fetched.Etag,
             ct: default,
             handler: server).GetAwaiter().GetResult();
-        Check(notMod.NotModified && capturedIfNoneMatch == "\"v1-holiday\"",
-            "携带 ETag 刷新应正确识别 304 Not Modified");
+        Check(notMod.NotModified && capturedIfNoneMatch == "W/\"v1-holiday\"",
+            $"携带 Weak ETag 刷新应完整保留 W/ 前缀并命中 304（实际 If-None-Match={capturedIfNoneMatch}）");
 
         using var memStore = new CalendarStore(":memory:");
         var sub = new CalendarSubscription(
@@ -222,6 +279,52 @@ internal static partial class Program
         finally
         {
             win.Close();
+        }
+
+        // Regression [P2-10]: corrupted/cross-machine DPAPI secret disables Save and shows clear guidance.
+        var badAccount = new Account("demo@icloud.com", "invalid-base64-or-dpapi",
+            [new CloudCalendar("https://caldav.icloud.com/w/", "工作", true)]);
+        var (badWin, _) = Dialogs.BuildConnectWindow(null, badAccount, dark: false);
+        try
+        {
+            var badBlocks = new List<TextBlock>();
+            var badButtons = new List<Button>();
+            void WalkBad(object? node)
+            {
+                if (node is TextBlock tb) badBlocks.Add(tb);
+                else if (node is Button b) badButtons.Add(b);
+                if (node is DependencyObject dep)
+                    foreach (var child in LogicalTreeHelper.GetChildren(dep)) WalkBad(child);
+            }
+            WalkBad(badWin.Content);
+            badWin.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            var saveBtn = badButtons.Single(b => (b.Content as string) == "保存选择");
+            Check(!saveBtn.IsEnabled, "DPAPI 解密失败后应清空 verifiedSecret 并禁用「保存选择」按钮");
+            Check(badBlocks.Any(t => t.Text.Contains("无法在当前 Windows 账户下解密") && t.Text.Contains("重新输入 App 专用密码")),
+                "DPAPI 解密失败后应展示明确的重新输入专用密码指引");
+        }
+        finally
+        {
+            badWin.Close();
+        }
+
+        // Regression [P2-11]: StartupManager resolves root launcher when running from app\WinMacCalendar.exe.
+        string fakeRoot = Path.Combine(Path.GetTempPath(), "wmc-startup-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string fakeAppDir = Path.Combine(fakeRoot, "app");
+            Directory.CreateDirectory(fakeAppDir);
+            string rootExe = Path.Combine(fakeRoot, "WinMacCalendar.exe");
+            string appExe = Path.Combine(fakeAppDir, "WinMacCalendar.exe");
+            File.WriteAllText(rootExe, "");
+            File.WriteAllText(appExe, "");
+            string? resolved = StartupManager.ResolveStartupExecutablePath(appExe);
+            Check(string.Equals(resolved, rootExe, StringComparison.OrdinalIgnoreCase),
+                $"app\\WinMacCalendar.exe 开机自启应解析为根目录启动器（实际={resolved}）");
+        }
+        finally
+        {
+            if (Directory.Exists(fakeRoot)) Directory.Delete(fakeRoot, true);
         }
     }
 

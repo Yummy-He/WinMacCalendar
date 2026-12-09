@@ -103,7 +103,8 @@ public sealed class CalendarStore : IDisposable
 
         try
         {
-            if (!targetExists || !useExistingTargetIfPresent)
+            bool copiedFromOld = !targetExists || !useExistingTargetIfPresent;
+            if (copiedFromOld)
             {
                 if (File.Exists(oldPath))
                     File.Copy(oldPath, newPath, overwrite: true);
@@ -114,8 +115,9 @@ public sealed class CalendarStore : IDisposable
             DbPath = newPath;
             Revision++;
 
-            // Clean up old database file (best effort) after new DB is verified open.
-            if (File.Exists(oldPath))
+            // Only remove the old database when we actually migrated it; if adopting an existing
+            // target database, keep the old database intact in place to prevent accidental data loss.
+            if (copiedFromOld && File.Exists(oldPath))
             {
                 try
                 {
@@ -154,6 +156,12 @@ public sealed class CalendarStore : IDisposable
     public void Set(string key, string value)
     {
         using var cmd = Command("INSERT OR REPLACE INTO settings VALUES ($k,$v)", ("$k", key), ("$v", value));
+        cmd.ExecuteNonQuery();
+    }
+
+    public void RemoveSetting(string key)
+    {
+        using var cmd = Command("DELETE FROM settings WHERE key=$k", ("$k", key));
         cmd.ExecuteNonQuery();
     }
 

@@ -24,7 +24,9 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     $Version = ($projXml.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
     if ([string]::IsNullOrWhiteSpace($Version)) { $Version = '1.0.0' }
 }
-$asmVersion = ($Version -split '-')[0] + '.0'
+$coreVer = ($Version -split '-')[0]
+$parts = $coreVer -split '\.'
+$asmVersion = if ($parts.Count -ge 4) { ($parts[0..3] -join '.') } else { "$coreVer.0" }
 
 if (-not [System.IO.Path]::IsPathRooted($OutDir)) {
     $OutDir = Join-Path $repoRoot $OutDir

@@ -6,13 +6,32 @@ namespace WinMacCalendar;
 internal static class ThemeResources
 {
     private static readonly Uri StylesUri = new("/WinMacCalendar;component/Themes/ModernStyles.xaml", UriKind.Relative);
-    private static ResourceDictionary? sharedStyles;
-    private static ResourceDictionary? lightPalette;
-    private static ResourceDictionary? darkPalette;
+    private static WeakReference<ResourceDictionary>? sharedStylesRef;
+    private static WeakReference<ResourceDictionary>? lightPaletteRef;
+    private static WeakReference<ResourceDictionary>? darkPaletteRef;
 
-    private static ResourceDictionary SharedStyles => sharedStyles ??= new ResourceDictionary { Source = StylesUri };
-    private static ResourceDictionary GetPalette(bool dark) =>
-        dark ? (darkPalette ??= BuildPalette(true)) : (lightPalette ??= BuildPalette(false));
+    private static ResourceDictionary SharedStyles
+    {
+        get
+        {
+            if (sharedStylesRef != null && sharedStylesRef.TryGetTarget(out var cached))
+                return cached;
+            var created = new ResourceDictionary { Source = StylesUri };
+            sharedStylesRef = new WeakReference<ResourceDictionary>(created);
+            return created;
+        }
+    }
+
+    private static ResourceDictionary GetPalette(bool dark)
+    {
+        var weak = dark ? darkPaletteRef : lightPaletteRef;
+        if (weak != null && weak.TryGetTarget(out var cached))
+            return cached;
+        var created = BuildPalette(dark);
+        if (dark) darkPaletteRef = new WeakReference<ResourceDictionary>(created);
+        else lightPaletteRef = new WeakReference<ResourceDictionary>(created);
+        return created;
+    }
 
     public static void Apply(FrameworkElement target, bool dark)
     {

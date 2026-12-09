@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Runtime;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -107,7 +108,13 @@ internal static class Desktop
     private static extern int DwmSetWindowAttribute(nint hwnd, int attr, ref int attrValue, int attrSize);
 
     [DllImport("kernel32.dll")]
+    private static extern nint GetCurrentProcess();
+
+    [DllImport("kernel32.dll")]
     private static extern bool SetProcessWorkingSetSize(nint hProcess, nint dwMinimumWorkingSetSize, nint dwMaximumWorkingSetSize);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForSystem();
 
     private static readonly char[] ClassNameBuffer = new char[32];
 
@@ -121,7 +128,7 @@ internal static class Desktop
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
             GC.WaitForPendingFinalizers();
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-            _ = SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, -1, -1);
+            _ = SetProcessWorkingSetSize(GetCurrentProcess(), -1, -1);
         }
         catch { }
     }
@@ -143,6 +150,22 @@ internal static class Desktop
     {
         var hwnd = new WindowInteropHelper(w).Handle;
         if (hwnd != nint.Zero) SetForegroundWindow(hwnd);
+    }
+
+    public static Rect GetWorkAreaForDipPoint(double dipX, double dipY)
+    {
+        try
+        {
+            uint dpi = GetDpiForSystem();
+            double sysScale = Math.Max(1.0, dpi == 0 ? 96u : dpi) / 96.0;
+            var pt = new System.Drawing.Point((int)Math.Round(dipX * sysScale), (int)Math.Round(dipY * sysScale));
+            var wa = System.Windows.Forms.Screen.FromPoint(pt).WorkingArea;
+            return new Rect(wa.Left / sysScale, wa.Top / sysScale, wa.Width / sysScale, wa.Height / sysScale);
+        }
+        catch
+        {
+            return SystemParameters.WorkArea;
+        }
     }
 
     private static void EnsureHelperWindows()
@@ -451,13 +474,40 @@ internal static class StartupManager
         }
     }
 
+    internal static string? ResolveStartupExecutablePath(string? currentExe = null)
+    {
+        string? exe = currentExe ?? Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName;
+        if (string.IsNullOrWhiteSpace(exe)) return null;
+        try
+        {
+            string full = Path.GetFullPath(exe);
+            string? dir = Path.GetDirectoryName(full);
+            if (!string.IsNullOrEmpty(dir)
+                && string.Equals(Path.GetFileName(dir), "app", StringComparison.OrdinalIgnoreCase))
+            {
+                string? parent = Path.GetDirectoryName(dir);
+                if (!string.IsNullOrEmpty(parent))
+                {
+                    string launcher = Path.Combine(parent, Path.GetFileName(full));
+                    if (File.Exists(launcher))
+                        return launcher;
+                }
+            }
+            return full;
+        }
+        catch
+        {
+            return exe;
+        }
+    }
+
     public static void SetEnabled(bool enabled)
     {
         using var key = Registry.CurrentUser.OpenSubKey(RunKey, true)
             ?? Registry.CurrentUser.CreateSubKey(RunKey);
         if (enabled)
         {
-            string? exe = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName;
+            string? exe = ResolveStartupExecutablePath();
             if (!string.IsNullOrWhiteSpace(exe))
                 key.SetValue(AppName, $"\"{exe}\"");
         }

@@ -77,22 +77,50 @@ internal static partial class Program
         // CalendarStore cache folder hot migration
         string srcDir = Path.Combine(Path.GetTempPath(), "wmc-mig-src-" + Guid.NewGuid().ToString("N"));
         string dstDir = Path.Combine(Path.GetTempPath(), "wmc-mig-dst-" + Guid.NewGuid().ToString("N"));
+        string adoptSrcDir = Path.Combine(Path.GetTempPath(), "wmc-adopt-src-" + Guid.NewGuid().ToString("N"));
+        string adoptDstDir = Path.Combine(Path.GetTempPath(), "wmc-adopt-dst-" + Guid.NewGuid().ToString("N"));
         try
         {
-            using var store = new CalendarStore(Path.Combine(srcDir, "calendar.db"));
-            store.Set("theme", "Dark");
-            store.Save(CalendarStore.Local, FileAt("迁移测试日程", today.AddHours(10), today.AddHours(11)));
-            store.MigrateToFolder(dstDir, useExistingTargetIfPresent: false);
-            Check(string.Equals(StorageLocation.Normalize(store.FolderPath), StorageLocation.Normalize(dstDir), StringComparison.OrdinalIgnoreCase), "迁移后目录应更新为目标目录");
-            Check(File.Exists(Path.Combine(dstDir, "calendar.db")), "目标目录应生成 calendar.db");
-            Check(!File.Exists(Path.Combine(srcDir, "calendar.db")), "迁移成功后旧目录 calendar.db 应已清理");
-            Check(store.Get("theme") == "Dark" && store.List(CalendarStore.Local).Any(r => r.Ics.Contains("迁移测试日程")), "迁移后所有设置与日程数据完整保留");
+            using (var store = new CalendarStore(Path.Combine(srcDir, "calendar.db")))
+            {
+                store.Set("theme", "Dark");
+                store.Save(CalendarStore.Local, FileAt("迁移测试日程", today.AddHours(10), today.AddHours(11)));
+                store.MigrateToFolder(dstDir, useExistingTargetIfPresent: false);
+                Check(string.Equals(StorageLocation.Normalize(store.FolderPath), StorageLocation.Normalize(dstDir), StringComparison.OrdinalIgnoreCase), "迁移后目录应更新为目标目录");
+                Check(File.Exists(Path.Combine(dstDir, "calendar.db")), "目标目录应生成 calendar.db");
+                Check(!File.Exists(Path.Combine(srcDir, "calendar.db")), "迁移成功后旧目录 calendar.db 应已清理");
+                Check(store.Get("theme") == "Dark" && store.List(CalendarStore.Local).Any(r => r.Ics.Contains("迁移测试日程")), "迁移后所有设置与日程数据完整保留");
+            }
+
+            // Regression [P0-2]: adopting existing target DB must preserve the old source DB untouched.
+            using (var seedDst = new CalendarStore(Path.Combine(adoptDstDir, "calendar.db")))
+            {
+                seedDst.Set("theme", "Light");
+                seedDst.Save(CalendarStore.Local, FileAt("目标目录已有日程", today.AddHours(14), today.AddHours(15)));
+            }
+            using (var adoptStore = new CalendarStore(Path.Combine(adoptSrcDir, "calendar.db")))
+            {
+                adoptStore.Set("theme", "Dark");
+                adoptStore.Save(CalendarStore.Local, FileAt("源目录重要日程", today.AddHours(9), today.AddHours(10)));
+                adoptStore.MigrateToFolder(adoptDstDir, useExistingTargetIfPresent: true);
+                Check(adoptStore.Get("theme") == "Light" && adoptStore.List(CalendarStore.Local).Any(r => r.Ics.Contains("目标目录已有日程")),
+                    "采用目标已有数据时应切换到目标数据库内容");
+                Check(File.Exists(Path.Combine(adoptSrcDir, "calendar.db")),
+                    "采用目标已有数据时原目录 calendar.db 必须保留不得删除");
+            }
+            using (var verifyOld = new CalendarStore(Path.Combine(adoptSrcDir, "calendar.db")))
+            {
+                Check(verifyOld.Get("theme") == "Dark" && verifyOld.List(CalendarStore.Local).Any(r => r.Ics.Contains("源目录重要日程")),
+                    "原目录保留的 calendar.db 数据应完好无损");
+            }
         }
         finally
         {
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             if (Directory.Exists(srcDir)) Directory.Delete(srcDir, true);
             if (Directory.Exists(dstDir)) Directory.Delete(dstDir, true);
+            if (Directory.Exists(adoptSrcDir)) Directory.Delete(adoptSrcDir, true);
+            if (Directory.Exists(adoptDstDir)) Directory.Delete(adoptDstDir, true);
         }
 
         // Run today-first, evening overflow, afternoon elastic timeline, and Dec 5 holiday parity checks

@@ -65,48 +65,105 @@ public static class Events
         return "";
     }
 
-    private static bool TryExtractIsoDate(string ics, string propName, out DateTime date)
+    private static int IndexOfLineToken(ReadOnlySpan<char> span, ReadOnlySpan<char> token, int startIndex = 0)
+    {
+        int pos = startIndex;
+        while (pos < span.Length)
+        {
+            int rel = span[pos..].IndexOf(token, StringComparison.OrdinalIgnoreCase);
+            if (rel < 0) return -1;
+            int idx = pos + rel;
+            bool atLineStart = idx == 0 || span[idx - 1] is '\n' or '\r';
+            int after = idx + token.Length;
+            bool atLineEnd = after == span.Length || span[after] is '\r' or '\n';
+            if (atLineStart && atLineEnd) return idx;
+            pos = idx + 1;
+        }
+        return -1;
+    }
+
+    private static int IndexOfLineProperty(ReadOnlySpan<char> span, ReadOnlySpan<char> propName, int startIndex = 0)
+    {
+        int pos = startIndex;
+        while (pos < span.Length)
+        {
+            int rel = span[pos..].IndexOf(propName, StringComparison.OrdinalIgnoreCase);
+            if (rel < 0) return -1;
+            int idx = pos + rel;
+            bool atLineStart = idx == 0 || span[idx - 1] is '\n' or '\r';
+            int after = idx + propName.Length;
+            bool validDelim = after < span.Length && (span[after] == ':' || span[after] == ';');
+            if (atLineStart && validDelim) return idx;
+            pos = idx + 1;
+        }
+        return -1;
+    }
+
+    private static bool TryExtractIsoDate(ReadOnlySpan<char> vevent, ReadOnlySpan<char> propName, out DateTime date)
     {
         date = default;
-        int idx = ics.IndexOf(propName, StringComparison.OrdinalIgnoreCase);
+        int idx = IndexOfLineProperty(vevent, propName);
         if (idx < 0) return false;
-        int colon = ics.IndexOf(':', idx + propName.Length);
-        if (colon < 0 || colon + 9 > ics.Length) return false;
+
+        int colon = -1;
+        for (int i = idx + propName.Length; i < vevent.Length; i++)
+        {
+            char ch = vevent[i];
+            if (ch == ':') { colon = i; break; }
+            if (ch == '\r')
+            {
+                if (i + 1 < vevent.Length && vevent[i + 1] == '\n') i++;
+                if (i + 1 < vevent.Length && (vevent[i + 1] == ' ' || vevent[i + 1] == '\t')) { i++; continue; }
+                return false;
+            }
+            if (ch == '\n')
+            {
+                if (i + 1 < vevent.Length && (vevent[i + 1] == ' ' || vevent[i + 1] == '\t')) { i++; continue; }
+                return false;
+            }
+        }
+        if (colon < 0 || colon + 9 > vevent.Length) return false;
+
         int pos = colon + 1;
-        // Expect YYYYMMDD (at least 8 digits)
+        // Expect YYYYMMDD (at least 8 ASCII digits immediately after ':'; folded values fall back to Ical.Net)
         for (int i = 0; i < 8; i++)
-            if (!char.IsAsciiDigit(ics[pos + i])) return false;
-        int y = (ics[pos] - '0') * 1000 + (ics[pos + 1] - '0') * 100 + (ics[pos + 2] - '0') * 10 + (ics[pos + 3] - '0');
-        int m = (ics[pos + 4] - '0') * 10 + (ics[pos + 5] - '0');
-        int d = (ics[pos + 6] - '0') * 10 + (ics[pos + 7] - '0');
+            if (!char.IsAsciiDigit(vevent[pos + i])) return false;
+        int y = (vevent[pos] - '0') * 1000 + (vevent[pos + 1] - '0') * 100 + (vevent[pos + 2] - '0') * 10 + (vevent[pos + 3] - '0');
+        int m = (vevent[pos + 4] - '0') * 10 + (vevent[pos + 5] - '0');
+        int d = (vevent[pos + 6] - '0') * 10 + (vevent[pos + 7] - '0');
         if (y is < 1900 or > 2200 || m is < 1 or > 12 || d is < 1 or > 31) return false;
         try { date = new DateTime(y, m, d); return true; }
         catch { return false; }
     }
 
-    // Fast allocation-free prefilter for non-recurring single VEVENTs far outside [from, to],
-    // avoiding heavy Ical.Net deserialization on years of historical events.
+    // Fast allocation-free prefilter scoped strictly to a single VEVENT body (ignoring VTIMEZONE),
+    // avoiding heavy Ical.Net deserialization on years of historical/distant non-recurring events.
     private static bool MightIntersect(string ics, DateTime from, DateTime to)
     {
-        if (ics.IndexOf("RRULE", StringComparison.OrdinalIgnoreCase) >= 0
-            || ics.IndexOf("RDATE", StringComparison.OrdinalIgnoreCase) >= 0
-            || ics.IndexOf("RECURRENCE-ID", StringComparison.OrdinalIgnoreCase) >= 0)
+        var span = ics.AsSpan();
+        int firstEvent = IndexOfLineToken(span, "BEGIN:VEVENT");
+        if (firstEvent < 0) return true;
+        int bodyStart = firstEvent + "BEGIN:VEVENT".Length;
+        if (IndexOfLineToken(span, "BEGIN:VEVENT", bodyStart) >= 0)
+            return true; // Multiple VEVENTs in one file: let Ical.Net parse fully.
+        int endEvent = IndexOfLineToken(span, "END:VEVENT", bodyStart);
+        if (endEvent < 0) return true;
+
+        var vevent = span.Slice(bodyStart, endEvent - bodyStart);
+        if (IndexOfLineProperty(vevent, "RRULE") >= 0
+            || IndexOfLineProperty(vevent, "RDATE") >= 0
+            || IndexOfLineProperty(vevent, "RECURRENCE-ID") >= 0)
             return true;
 
-        int firstEvent = ics.IndexOf("BEGIN:VEVENT", StringComparison.OrdinalIgnoreCase);
-        if (firstEvent < 0) return true;
-        if (ics.IndexOf("BEGIN:VEVENT", firstEvent + 12, StringComparison.OrdinalIgnoreCase) >= 0)
-            return true; // Multiple VEVENTs in one file: let Ical.Net parse fully.
-
-        if (!TryExtractIsoDate(ics, "\nDTSTART", out var startDate) && !TryExtractIsoDate(ics, "DTSTART", out startDate))
+        if (!TryExtractIsoDate(vevent, "DTSTART", out var startDate))
             return true;
         if (startDate > to.Date.AddDays(2)) return false;
 
-        if (TryExtractIsoDate(ics, "\nDTEND", out var endDate) || TryExtractIsoDate(ics, "DTEND", out endDate))
+        if (TryExtractIsoDate(vevent, "DTEND", out var endDate))
         {
             if (endDate < from.Date.AddDays(-2)) return false;
         }
-        else if (ics.IndexOf("DURATION", StringComparison.OrdinalIgnoreCase) < 0 && startDate < from.Date.AddDays(-2))
+        else if (IndexOfLineProperty(vevent, "DURATION") < 0 && startDate < from.Date.AddDays(-2))
         {
             return false;
         }

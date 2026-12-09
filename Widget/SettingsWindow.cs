@@ -65,6 +65,7 @@ internal sealed class SettingsWindow : Window
     private readonly SettingsHost host;
     private readonly StackPanel navPanel = new();
     private readonly ContentControl pageHost = new();
+    private ScrollViewer? pageScroll;
     private readonly Dictionary<string, Action<WidgetInstance>> liveCardUpdaters = new();
     private int activeTab;
     private bool isDark;
@@ -177,7 +178,7 @@ internal sealed class SettingsWindow : Window
         sidebar.Child = sideDock;
         root.Children.Add(sidebar);
 
-        var scroll = new ScrollViewer
+        pageScroll = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Padding = new Thickness(24, 18, 24, 22),
@@ -185,8 +186,8 @@ internal sealed class SettingsWindow : Window
             FocusVisualStyle = null,
             Content = pageHost
         };
-        Grid.SetColumn(scroll, 1);
-        root.Children.Add(scroll);
+        Grid.SetColumn(pageScroll, 1);
+        root.Children.Add(pageScroll);
 
         Content = root;
     }
@@ -209,11 +210,17 @@ internal sealed class SettingsWindow : Window
             int idx = i;
             navPanel.Children.Add(NavButton(tabs[i], idx == activeTab, () =>
             {
+                if (activeTab == idx)
+                {
+                    pageScroll?.ScrollToTop();
+                    return;
+                }
                 activeTab = idx;
                 Dispatcher.BeginInvoke(() =>
                 {
                     RenderNav();
                     RenderActivePage();
+                    pageScroll?.ScrollToTop();
                 });
             }));
         }
