@@ -11,6 +11,32 @@ public sealed partial class CalendarCard
     private const double TickOffset = 8;
     private const double RailWidth = 2.5;
 
+    private sealed class TimeIndicatorSlot
+    {
+        public required Canvas Canvas { get; init; }
+        public required DateTime From { get; init; }
+        public required DateTime Until { get; init; }
+        public required int StartHour { get; init; }
+        public required int EndHour { get; init; }
+        public required Border Line { get; init; }
+        public required Ellipse Dot { get; init; }
+    }
+
+    private TimeIndicatorSlot? activeIndicator;
+
+    public bool UpdateTimeIndicator(DateTime currentTime)
+    {
+        if (activeIndicator is not { } slot) return false;
+        if (currentTime.Date != now.Date || currentTime < slot.From || currentTime > slot.Until) return false;
+        double step = Step(slot.Canvas, slot.StartHour, slot.EndHour);
+        if (step <= 0) return false;
+        now = currentTime;
+        double y = TickOffset + (currentTime - slot.From).TotalHours * step;
+        Canvas.SetTop(slot.Line, y);
+        Canvas.SetTop(slot.Dot, y - 2.1);
+        return true;
+    }
+
     private List<Entry> TimelineDay(DateTime day)
     {
         var nextDay = day.AddDays(1);
@@ -450,8 +476,20 @@ public sealed partial class CalendarCard
         if (current && now >= from && now <= until)
         {
             double y = TickOffset + (now - from).TotalHours * step;
-            Place(canvas, new Border { Width = canvas.ActualWidth, Height = 1.3, Background = red, IsHitTestVisible = false }, 0, y);
-            Place(canvas, new Ellipse { Width = 5.5, Height = 5.5, Fill = red, IsHitTestVisible = false }, 0, y - 2.1);
+            var line = new Border { Width = canvas.ActualWidth, Height = 1.3, Background = red, IsHitTestVisible = false };
+            var dot = new Ellipse { Width = 5.5, Height = 5.5, Fill = red, IsHitTestVisible = false };
+            Place(canvas, line, 0, y);
+            Place(canvas, dot, 0, y - 2.1);
+            activeIndicator = new TimeIndicatorSlot
+            {
+                Canvas = canvas,
+                From = from,
+                Until = until,
+                StartHour = start,
+                EndHour = end,
+                Line = line,
+                Dot = dot
+            };
         }
     }
 }

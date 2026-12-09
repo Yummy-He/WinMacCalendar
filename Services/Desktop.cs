@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -116,9 +117,24 @@ internal static class Desktop
     {
         try
         {
-            GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
             GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
             _ = SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, -1, -1);
+        }
+        catch { }
+    }
+
+    public static void TrimManagedMemoryIfNeeded(long thresholdBytes = 4_500_000, long committedThresholdBytes = 5_500_000)
+    {
+        try
+        {
+            var info = GC.GetGCMemoryInfo();
+            if (GC.GetTotalMemory(false) < thresholdBytes && info.TotalCommittedBytes < committedThresholdBytes)
+                return;
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         }
         catch { }
     }

@@ -31,7 +31,8 @@ public sealed class MainWindow : Window
     private readonly List<WidgetInstance> widgets = [];
     private readonly List<CalendarSubscription> subscriptions = [];
     private readonly Dictionary<string, WidgetWindow> extraWindows = new();
-    private readonly DispatcherTimer desktopLayerTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private readonly Dictionary<string, CalendarCard> renderedCards = new();
+    private readonly DispatcherTimer desktopLayerTimer = new() { Interval = TimeSpan.FromMilliseconds(1000) };
     private IDisposable? desktopWatch;
     private SettingsWindow? settingsWindow;
     private Window? trayMenuHost;
@@ -47,7 +48,7 @@ public sealed class MainWindow : Window
     private double globalScale = 1.0;
     private double cardOpacity = 1.0;
 
-    private DateTime month = DateTime.Today, lastPaint, lastAttempt, nextMetadataRefresh;
+    private DateTime month = DateTime.Today, lastPaint, lastAttempt, nextMetadataRefresh, lastTrimUtc = DateTime.UtcNow;
     private bool followToday = true, cacheDirty = true, modalOpen, isClosing;
     private bool? dark;
     private DateTime cacheFrom, cacheTo;
@@ -161,23 +162,50 @@ public sealed class MainWindow : Window
             }
             else if (now.Hour != lastPaint.Hour || now.Minute != lastPaint.Minute)
             {
-                // Smart selective repaint: only repaint widgets whose visual output actually changes on minute tick.
+                // Smart selective repaint:
+                // - On intra-hour minutes with no ended event, move the timeline red indicator in-place (zero allocations).
+                // - Rebuild the full visual tree only on hour changes, event completion, or indicator fallback.
                 bool eventEndedThisMinute = entries.Any(e => !e.AllDay && e.End > lastPaint && e.End <= now);
                 bool hourChanged = now.Hour != lastPaint.Hour;
+                bool timelineWindowShifted = hourChanged && now.Hour <= 20;
                 bool repainted = false;
+                bool rebuiltVisualTree = false;
                 foreach (var cfg in widgets)
                 {
                     bool isTimeline = cfg.Variant is Variant.ShortTimeline or Variant.Week;
                     bool isAgendaOrSummary = cfg.Variant is Variant.Compact or Variant.Summary or Variant.Agenda;
-                    if (isTimeline || (isAgendaOrSummary && (eventEndedThisMinute || hourChanged)))
+                    if (isTimeline)
+                    {
+                        if (!timelineWindowShifted && !eventEndedThisMinute
+                            && renderedCards.TryGetValue(cfg.Id, out var existing)
+                            && existing.UpdateTimeIndicator(now))
+                        {
+                            repainted = true;
+                        }
+                        else
+                        {
+                            RenderWidget(cfg, WindowFor(cfg), now);
+                            repainted = true;
+                            rebuiltVisualTree = true;
+                        }
+                    }
+                    else if (isAgendaOrSummary && eventEndedThisMinute)
                     {
                         RenderWidget(cfg, WindowFor(cfg), now);
                         repainted = true;
+                        rebuiltVisualTree = true;
                     }
                 }
                 if (repainted) lastPaint = now;
+                if (rebuiltVisualTree && settingsWindow == null)
+                    Desktop.TrimManagedMemoryIfNeeded();
             }
             if (now - lastAttempt >= TimeSpan.FromSeconds(60)) await Sync();
+            if (DateTime.UtcNow - lastTrimUtc >= TimeSpan.FromMinutes(2) && settingsWindow == null)
+            {
+                lastTrimUtc = DateTime.UtcNow;
+                Desktop.TrimManagedMemoryIfNeeded();
+            }
         };
 
         desktopLayerTimer.Tick += (_, _) =>
@@ -449,7 +477,7 @@ public sealed class MainWindow : Window
     private void OnShowDesktopChanged(bool isShowDesktop)
     {
         if (isClosing) return;
-        desktopLayerTimer.Interval = TimeSpan.FromMilliseconds(isShowDesktop ? 100 : 250);
+        desktopLayerTimer.Interval = TimeSpan.FromMilliseconds(isShowDesktop ? 100 : 1000);
     }
 
     private void LowerAll()
@@ -461,6 +489,9 @@ public sealed class MainWindow : Window
     private void EnsureExtraWindowsShown()
     {
         var activeIds = widgets.Skip(1).Select(w => w.Id).ToHashSet();
+        var allWidgetIds = widgets.Select(w => w.Id).ToHashSet();
+        foreach (var staleCardId in renderedCards.Keys.Where(id => !allWidgetIds.Contains(id)).ToList())
+            renderedCards.Remove(staleCardId);
         foreach (var staleId in extraWindows.Keys.Where(id => !activeIds.Contains(id)).ToList())
         {
             if (extraWindows.Remove(staleId, out var oldWin))
@@ -604,7 +635,12 @@ public sealed class MainWindow : Window
         foreach (var source in Visible)
             foreach (var item in store.List(source.Scope).Where(r => r.Pending != "delete"))
             {
-                try { result.AddRange(Events.Expand(item, from, to).Select(e => e with { Source = source, Holiday = e.Holiday || source.IsHoliday })); }
+                try
+                {
+                    var stub = item with { Ics = "" };
+                    result.AddRange(Events.Expand(item, from, to)
+                        .Select(e => e with { File = stub, Source = source, Holiday = e.Holiday || source.IsHoliday }));
+                }
                 catch (Exception ex)
                 {
                     string reason = source.Name + " · " + ex.GetBaseException().Message;
@@ -640,7 +676,7 @@ public sealed class MainWindow : Window
 
     private void RenderWidget(WidgetInstance cfg, Window target, DateTime now)
     {
-        var card = new CalendarCard(
+        var cardObj = new CalendarCard(
             cfg.Variant,
             month,
             now,
@@ -654,7 +690,9 @@ public sealed class MainWindow : Window
             travelMode,
             cardOpacity,
             monthDots,
-            showLunar).Root;
+            showLunar);
+        renderedCards[cfg.Id] = cardObj;
+        var card = cardObj.Root;
 
         double scale = EffectiveScale(cfg);
         var baseSize = cfg.BaseSize;
@@ -699,6 +737,7 @@ public sealed class MainWindow : Window
             var next = widgets[1];
             if (extraWindows.Remove(next.Id, out var promotedWin))
                 try { promotedWin.Close(); } catch { }
+            renderedCards.Remove(id);
             widgets.RemoveAt(0);
             if (gridAnchorId == id)
             {
@@ -710,6 +749,7 @@ public sealed class MainWindow : Window
         }
         else
         {
+            renderedCards.Remove(id);
             widgets.RemoveAt(idx);
             if (extraWindows.Remove(id, out var win))
                 try { win.Close(); } catch { }
@@ -1265,11 +1305,16 @@ public sealed class MainWindow : Window
             await syncLock.WaitAsync(closing.Token);
             try
             {
-                var existing = ev?.File;
-                if (existing != null && !store.List(source.Scope).Contains(existing))
+                Resource? existing = null;
+                if (ev != null)
                 {
-                    Dialogs.Alert(this, "日程已更新", "此日程已更新，请重新打开后再编辑。", IsDark);
-                    return;
+                    var current = store.Find(source.Scope, ev.File.Href);
+                    if (current == null || current.Etag != ev.File.Etag || current.Pending != ev.File.Pending)
+                    {
+                        Dialogs.Alert(this, "日程已更新", "此日程已更新，请重新打开后再编辑。", IsDark);
+                        return;
+                    }
+                    existing = current;
                 }
                 if (change.Delete)
                 {
@@ -1429,7 +1474,7 @@ public sealed class MainWindow : Window
             if (onlyId != null && sub.Id != onlyId) continue;
             ct.ThrowIfCancellationRequested();
 
-            bool hasCachedData = store.List(sub.Scope).Count > 0;
+            bool hasCachedData = store.HasResources(sub.Scope);
             bool isDue = force || !hasCachedData || sub.LastSyncedUtc == null
                 || DateTime.UtcNow - sub.LastSyncedUtc.Value >= TimeSpan.FromMinutes(sub.RefreshMinutes);
             if (!isDue) continue;

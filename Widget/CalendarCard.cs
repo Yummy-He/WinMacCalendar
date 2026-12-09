@@ -50,7 +50,7 @@ public sealed partial class CalendarCard
 
     private readonly Brush paper, ink, muted, subtle, rule, hover, red, borderBrush;
     private readonly bool night;
-    private readonly DateTime now;
+    private DateTime now;
     private readonly IReadOnlyList<Entry> entries;
     private readonly Action<DateTime> openDay;
     private readonly Action<Entry> openEvent;

@@ -147,6 +147,10 @@ internal static partial class Program
             "#F29323",
             IsHoliday: true);
         memStore.Save(sub.Scope, new("feed.ics", fetched.Ics, fetched.Etag, ""));
+        Check(memStore.HasResources(sub.Scope), "保存后 HasResources 应返回 true");
+        Check(memStore.ListPending(sub.Scope).Count == 0, "无待上传项时 ListPending 应为空");
+        Check(memStore.ListEtags(sub.Scope)["feed.ics"] == fetched.Etag, "ListEtags 应返回最新 ETag");
+        Check(memStore.Find(sub.Scope, "feed.ics")?.Ics == fetched.Ics, "Find 应能按主键按需读取完整 ICS");
         var source = CalendarSource.From(sub);
         var expanded = Events.Expand(memStore.List(sub.Scope).Single(), new DateTime(2026, 1, 1), new DateTime(2026, 1, 5))
             .Select(e => e with { Source = source, Holiday = e.Holiday || source.IsHoliday })

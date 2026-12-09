@@ -37,11 +37,20 @@ public sealed class ICloud : IDisposable
 {
     private static readonly XNamespace D = "DAV:", C = "urn:ietf:params:xml:ns:caldav", Apple = "http://apple.com/ns/ical/";
     private static readonly Uri Root = new("https://caldav.icloud.com/");
+    private static readonly SocketsHttpHandler SharedHandler = new()
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+        PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+        MaxConnectionsPerServer = 4
+    };
     private readonly HttpClient http;
     private readonly AuthenticationHeaderValue auth;
     public ICloud(string email, string password, HttpMessageHandler? handler = null)
     {
-        http = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(25) };
+        http = handler == null
+            ? new HttpClient(SharedHandler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(25) }
+            : new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(25) };
         auth = new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(email + ":" + password)));
     }
     private static Uri Resolve(Uri parent, string href)
@@ -167,7 +176,7 @@ public sealed class ICloud : IDisposable
     {
         var scope = account.ScopeFor(calendar);
         var collection = Resolve(Root, calendar.Url);
-        foreach (var item in db.List(scope).Where(i => i.Pending != "")) await Push(db, scope, calendar, item, ct);
+        foreach (var item in db.ListPending(scope)) await Push(db, scope, calendar, item, ct);
         string token = db.Get("token:" + scope);
         XElement Report(string cursor) => new XElement(D + "sync-collection", new XElement(D + "sync-token", cursor),
             new XElement(D + "sync-level", 1), new XElement(D + "prop", new XElement(D + "getetag")));
@@ -204,10 +213,15 @@ public sealed class ICloud : IDisposable
             if (!pages.Add(nextToken)) throw new InvalidDataException("日历分页标记重复");
             (_, xml) = await Xml("REPORT", collection, "0", Report(nextToken), ct);
         }
-        var local = db.List(scope).ToDictionary(i => i.Href);
+        if (versions.Count == 0 && token != "")
+        {
+            if (nextToken != token) db.Set("token:" + scope, nextToken);
+            return;
+        }
+        var local = db.ListEtags(scope);
         var changed = new List<Resource>();
         var removed = versions.Where(p => p.Value == null).Select(p => p.Key).ToHashSet();
-        var needed = versions.Where(p => p.Value != null && (!local.TryGetValue(p.Key, out var entry) || entry.Etag != p.Value)).Select(p => p.Key);
+        var needed = versions.Where(p => p.Value != null && (!local.TryGetValue(p.Key, out var etag) || etag != p.Value)).Select(p => p.Key);
         foreach (var group in needed.Chunk(64))
         {
             var ask = new XElement(C + "calendar-multiget", new XElement(D + "prop", new XElement(D + "getetag"), new XElement(C + "calendar-data")),
@@ -225,7 +239,8 @@ public sealed class ICloud : IDisposable
             if (waiting.Count != 0) throw new InvalidDataException("日历下载不完整，将在下次同步时重试");
         }
         if (token == "") removed.UnionWith(local.Keys.Except(versions.Keys));
-        db.Apply(scope, changed, removed, nextToken);
+        if (changed.Count > 0 || removed.Count > 0 || nextToken != token)
+            db.Apply(scope, changed, removed, nextToken);
     }
     public void Dispose() => http.Dispose();
 }

@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
 using WinMacCalendar;
 
 internal static partial class Program
@@ -93,5 +94,38 @@ internal static partial class Program
         Check(segments.Count==2, "跨午夜的行程在前一天也可见");
         Check(!Tree(segments[0]).OfType<TextBlock>().Any(t=>t.Text==lesson.Title) &&
             Tree(segments[1]).OfType<TextBlock>().Any(t=>t.Text==lesson.Title), "日程标题从实际开始时间显示");
+
+        // Verify in-place time indicator update matches a fresh render and falls back outside the window.
+        var t1 = Day.AddHours(13).AddMinutes(10);
+        var t2 = Day.AddHours(13).AddMinutes(37);
+        foreach (var variant in new[] { Variant.ShortTimeline, Variant.Week })
+        {
+            var size = CalendarCard.Sizes[(int)variant];
+            var cardObj = new CalendarCard(variant, Day, t1, [lesson], _=>{}, _=>{}, _=>{}, ()=>{}, false);
+            cardObj.Root.Measure(size);
+            cardObj.Root.Arrange(new Rect(size));
+            cardObj.Root.UpdateLayout();
+
+            Check(cardObj.UpdateTimeIndicator(t2), $"{variant} 同小时内红线应支持原地更新");
+
+            var fresh = new CalendarCard(variant, Day, t2, [lesson], _=>{}, _=>{}, _=>{}, ()=>{}, false).Root;
+            fresh.Measure(size);
+            fresh.Arrange(new Rect(size));
+            fresh.UpdateLayout();
+
+            var updatedLine = Tree(cardObj.Root).OfType<Border>().Single(b => Math.Abs(b.Height - 1.3) < 0.01);
+            var updatedDot = Tree(cardObj.Root).OfType<Ellipse>().Single(e => Math.Abs(e.Width - 5.5) < 0.01);
+            var freshLine = Tree(fresh).OfType<Border>().Single(b => Math.Abs(b.Height - 1.3) < 0.01);
+            var freshDot = Tree(fresh).OfType<Ellipse>().Single(e => Math.Abs(e.Width - 5.5) < 0.01);
+
+            Check(Math.Abs(Canvas.GetTop(updatedLine) - Canvas.GetTop(freshLine)) < 0.01,
+                $"{variant} 原地更新后红线位置应与重绘一致");
+            Check(Math.Abs(Canvas.GetTop(updatedDot) - Canvas.GetTop(freshDot)) < 0.01,
+                $"{variant} 原地更新后红点位置应与重绘一致");
+            Check(!cardObj.UpdateTimeIndicator(Day.AddHours(19)),
+                $"{variant} 超出当前时间窗口时应返回 false 以触发完整重绘");
+            Check(!cardObj.UpdateTimeIndicator(Day.AddDays(1).AddHours(13).AddMinutes(20)),
+                $"{variant} 跨天时应返回 false 以触发完整重绘");
+        }
     }
 }

@@ -166,6 +166,38 @@ public sealed class CalendarStore : IDisposable
         return list;
     }
 
+    public bool HasResources(string scope)
+    {
+        using var cmd = Command("SELECT 1 FROM resources WHERE scope=$s LIMIT 1", ("$s", scope));
+        return cmd.ExecuteScalar() != null;
+    }
+
+    public List<Resource> ListPending(string scope)
+    {
+        using var cmd = Command("SELECT href,ics,etag,pending FROM resources WHERE scope=$s AND pending != ''", ("$s", scope));
+        using var r = cmd.ExecuteReader();
+        var list = new List<Resource>();
+        while (r.Read()) list.Add(new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3)));
+        return list;
+    }
+
+    public Dictionary<string, string> ListEtags(string scope)
+    {
+        using var cmd = Command("SELECT href,etag FROM resources WHERE scope=$s", ("$s", scope));
+        using var r = cmd.ExecuteReader();
+        var map = new Dictionary<string, string>();
+        while (r.Read()) map[r.GetString(0)] = r.GetString(1);
+        return map;
+    }
+
+    public Resource? Find(string scope, string href)
+    {
+        using var cmd = Command("SELECT href,ics,etag,pending FROM resources WHERE scope=$s AND href=$h LIMIT 1",
+            ("$s", scope), ("$h", href));
+        using var r = cmd.ExecuteReader();
+        return r.Read() ? new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3)) : null;
+    }
+
     public void Save(string scope, Resource item)
     {
         using var cmd = Command("INSERT OR REPLACE INTO resources VALUES ($s,$h,$i,$e,$p)",
