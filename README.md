@@ -6,6 +6,8 @@ macOS / iPadOS 风格的 Windows 桌面日历小组件，采用 WPF + .NET 9 轻
 
 [查看深色主题预览](Screenshots/桌面组件预览-深色.png) · [查看无日程布局](Screenshots/桌面组件预览-无日程.png) · [下载最新版本 (Releases)](https://github.com/Yummy-He/WinMacCalendar/releases/latest)
 
+> 如果感觉有用，可以点一个免费的小星星 ⭐ 支持一下～
+
 ---
 
 ## 目录
