@@ -88,8 +88,9 @@ if (-not (Test-Path (Join-Path $appDir 'WinMacCalendar.exe'))) {
     throw "Missing app\WinMacCalendar.exe"
 }
 $fontCount = (Get-ChildItem (Join-Path $appDir 'Fonts') -File -ErrorAction SilentlyContinue).Count
-if ($fontCount -ne 7) {
-    throw "Expected 7 font files in app\Fonts, found $fontCount"
+$expectedFontCount = (Get-ChildItem (Join-Path $repoRoot 'Resources\Fonts') -File).Count
+if ($fontCount -ne $expectedFontCount) {
+    throw "Expected $expectedFontCount font files in app\Fonts, found $fontCount"
 }
 
 $launcherKb = [math]::Round((Get-Item $launcherExe).Length / 1KB, 1)

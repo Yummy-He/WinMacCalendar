@@ -35,13 +35,13 @@ macOS / iPadOS 风格的 Windows 桌面日历小组件，采用 WPF + .NET 9 轻
   | 视图 | 基础尺寸 | 网格跨度 | 说明 |
   |---|---:|:---:|---|
   | 月历 | `183 × 183` | `1×1` | 紧凑月历、今日红圈、初一红线（正月初一两倍粗），支持逐日农历与可选标记点 |
-  | 紧凑摘要 | `183 × 183` | `1×1` | 今日优先，单条完整展示，多条自动降密与多全天日程折叠 |
-  | 大字日期 | `183 × 183` | `1×1` | 大号日期 + 竖排农历（关闭农历时自动切换为 `yyyy年M月` + 竖排红字星期） |
+  | 紧凑摘要 | `183 × 183` | `1×1` | 今日优先，单条完整展示（含明日单条行程与地点预览），多条自动降密与多全天日程折叠 |
+  | 大字日期 | `183 × 183` | `1×1` | 内置 `SF Pro Rounded` 真圆体大号日期 + 竖排农历（关闭农历时自动切换为 `yyyy年M月` + 竖排红字星期） |
   | 双栏摘要 | `395 × 183` | `2×1` | 今日未结束日程优先跨两栏排完，余量按天顺延，溢出色条匹配隐藏日程色 |
-  | 日程列表 | `395 × 395` | `2×2` | 多日完整日程流，含行程/地点/起止时间、智能折叠与滚轮浏览 |
-  | 双日时间线 | `395 × 395` | `2×2` | 今日弹性 4–7h 时间轴 + 行程虚线 + 实时红线，右列自动延续或展示明天 |
-  | 四日时间线 | `819 × 395` | `4×2` | 宽屏多日时间轴，遵循今日弹性时间窗与未来锚定规则 |
-- **多组件布局与精细交互**：支持同时摆放任意多个不同样式的小组件，支持 `60% – 130%` 矢量无损缩放、可变 `#N` 基准 Apple 网格吸附、全局农历一键开关、组件空白区直接拖动以及 0.5 秒结构化悬停预览（悬停「其他 N 个日程」可展开明细）。
+  | 日程列表 | `395 × 395` | `2×2` | 多日完整日程流，含行程/地点/等宽起止时间、智能折叠与滚轮浏览 |
+  | 双日时间线 | `395 × 395` | `2×2` | 今日弹性 4–7h 时间轴 + 行程虚线与行程时长 + 实时红线，右列自动延续并对齐刻度或展示明天 |
+  | 四日时间线 | `819 × 395` | `4×2` | 宽屏多日时间轴，遵循今日弹性时间窗、跨双栏等高刻度与未来锚定规则 |
+- **Apple 超椭圆外框与精细交互**：采用 Apple 连续超椭圆圆角（`CALayerCornerCurveContinuous`）并按官方高清图逐像素校准七种视图排版；支持同时摆放任意多个小组件、`60% – 130%` 矢量无损缩放、可变 `#N` 基准 Apple 网格吸附、全局农历一键开关、组件空白区直接拖动以及 0.5 秒结构化悬停预览（悬停「其他 N 个日程」可展开明细）。
 - **桌面贴底与低内存常驻**：贴合桌面背景层之上、普通窗口之下，适配 Win10 / Win11（含 24H2+）`Win+D` 显示桌面；采用 WPF 软件渲染、.NET 9 `ConserveMemory` 低内存策略、时间线红线原地更新与连接池复用，多组件长时间运行稳态内存仅约 **15 MB**。
 - **iCloud 同步、节假日订阅与离线可用**：直连 Apple iCloud CalDAV 双向增量同步；内置 5 套 Apple 官方节假日预设（含中国大陆调休与二十四节气），支持任意公开 `.ics` / `webcal://` 订阅与条件缓存；本地 SQLite 支持零重启自定义目录热迁移。
 - **现代深浅色界面**：独立「设置与布局」窗口、圆角右键/托盘菜单、只读详情卡片与编辑表单，全面适配 Windows 11 深浅色主题。
@@ -145,7 +145,7 @@ macOS / iPadOS 风格的 Windows 桌面日历小组件，采用 WPF + .NET 9 轻
 1. **桌面钉住**：桌面小组件使用 `WS_EX_TOOLWINDOW` + `ShowActivated = false` + `DWMWA_EXCLUDED_FROM_PEEK`，参考 Rainmeter 双隐藏锚点方案配合 `EVENT_SYSTEM_FOREGROUND` 监听，精准识别系统「显示桌面」（`Win+D`）状态：平时位于 `HWND_BOTTOM`，进入显示桌面时自动置于最底层置顶窗口之后、抬升桌面之前；设置窗口与日程弹窗为独立普通前台窗口，不受底层小组件层级牵连。
 2. **轻量与低内存优化**：启用 WPF 进程级软件渲染（`RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly`）避免在 Intel 新核显上触发 `D3D9On12 → D3D12` 驱动大块常驻缓冲；通过 `runtimeconfig.template.json` 开启 .NET 9 `System.GC.ConserveMemory = 9` 与 `RetainVM = false`，配合时间线红线原地更新、共享 `SocketsHttpHandler` 连接池、SQLite 轻量元数据查询、日程缓存剥离原始 `.ics` 文本（编辑时按需查库），并在整卡重绘进入 `ApplicationIdle` 空闲后自动回收并归还冷页。
 3. **字体策略**：
-   - `Resources/Fonts/`（约 3.5 MB）：无损子集化后的 `SF Pro`（数字/拉丁/符号）与 `PingFang SC`（GB2312 全部 6,763 个简体汉字 + 农历/标点），随程序打包至 `app/Fonts/` 直接内存映射加载（零托管堆拷贝）；极罕见生僻字由系统字体自动补齐。
+   - `Resources/Fonts/`（约 3.5 MB）：无损子集化后的 `SF Pro`（数字/拉丁/符号）、`SF Pro Rounded`（大字日期 `0–9` 圆体子集）与 `PingFang SC`（GB2312 全部 6,763 个简体汉字 + 农历/标点），随程序打包至 `app/Fonts/` 直接内存映射加载（零托管堆拷贝）；极罕见生僻字由系统字体自动补齐。
    - `SourceFonts/`：保留原始完整字体用于后续重新生成子集，**不打包进构建或发布产物**。
 
 ### 项目结构
@@ -217,7 +217,7 @@ pwsh -NoProfile -File scripts/publish-layout.ps1 -OutDir publish/win-x64 -SelfCo
 
 仓库已内置 GitHub Actions 流水线（[.github/workflows/release.yml](.github/workflows/release.yml)）：
 
-- **推送标签自动发版**：更新 `WinMacCalendar.csproj` 中的版本号并提交后，打上 `v*` 标签并推送（如 `git tag -a v1.3.3 -m "v1.3.3" && git push origin v1.3.3`），GitHub 云端将自动编译并在 Releases 页面发布：
+- **推送标签自动发版**：更新 `WinMacCalendar.csproj` 中的版本号并提交后，打上 `v*` 标签并推送（如 `git tag -a v1.3.4 -m "v1.3.4" && git push origin v1.3.4`），GitHub 云端将自动编译并在 Releases 页面发布：
   - `WinMacCalendar-<tag>-win-x64.zip`（自包含版，解压后仅含根目录 `WinMacCalendar.exe` 与 `app/`，开箱即用）
   - `WinMacCalendar-<tag>-win-x64-lite.zip`（轻量框架依赖版，同样为 `WinMacCalendar.exe` + `app/` 结构，需本机有 .NET 9 Desktop Runtime）
   - `SHA256SUMS.txt`（SHA-256 校验和）

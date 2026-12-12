@@ -7,6 +7,7 @@ internal static class WidgetFonts
 {
     private static readonly Uri? Folder = FindFolder();
     public static readonly FontFamily Display = Family("SF Pro Display");
+    public static readonly FontFamily Rounded = Family("SF Pro Rounded");
     public static readonly FontFamily Text = Family("SF Pro Text");
     public static readonly FontFamily Ui = Family("SF Pro Text");
 

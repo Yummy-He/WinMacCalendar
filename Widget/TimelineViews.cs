@@ -7,7 +7,7 @@ namespace WinMacCalendar;
 
 public sealed partial class CalendarCard
 {
-    private const double AxisWidth = 32;
+    private const double AxisWidth = 31;
     private const double TickOffset = 8;
     private const double RailWidth = 2.5;
 
@@ -79,14 +79,14 @@ public sealed partial class CalendarCard
 
         var layout = new Grid();
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(wide ? 1.98 : 1, GridUnitType.Star) });
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(wide ? 2 : 1, GridUnitType.Star) });
 
-        var left = BuildTodayColumn(today, todayStart, todayEnd, showOverflow: true);
+        var left = TodayPlots(today, todayStart, todayEnd);
         left.Margin = new Thickness(0, 0, 5, 0);
         layout.Children.Add(left);
 
         int days = wide ? 3 : 1;
-        var future = BuildFutureColumns(days, wide, marginLeft: 4);
+        var future = BuildFutureColumns(days, wide, marginLeft: wide ? 4 : 3.5);
         Grid.SetColumn(future, 1);
         layout.Children.Add(future);
         body.Children.Add(layout);
@@ -94,95 +94,61 @@ public sealed partial class CalendarCard
 
     private void TimelineExtendedToday(bool wide, List<Entry> today, int todayStart, int todayEnd, int today2End)
     {
-        int today2Start = todayEnd;
-
-        var layout = new Grid();
-        if (!wide)
+        var layout = TodayPlots(today, todayStart, todayEnd, today2End, wide);
+        if (wide)
         {
-            // ShortTimeline (2 columns): Col 0 = Today part 1, Col 1 = Today part 2 (seamless continuation)
-            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            var col1 = BuildTodayColumn(today, todayStart, todayEnd, showOverflow: false);
-            col1.Margin = new Thickness(0, 0, 5, 0);
-            layout.Children.Add(col1);
-
-            var col2 = BuildTodayContinuationColumn(today, today2Start, today2End);
-            col2.Margin = new Thickness(4, 0, 0, 0);
-            Grid.SetColumn(col2, 1);
-            layout.Children.Add(col2);
-        }
-        else
-        {
-            // Week (4 columns): Col 0 = Today part 1, Col 1 = Today part 2, Col 2..3 = Next 2 days (e.g. Fri, Sat)
-            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.42, GridUnitType.Star) });
-
-            var col1 = BuildTodayColumn(today, todayStart, todayEnd, showOverflow: false);
-            col1.Margin = new Thickness(0, 0, 5, 0);
-            layout.Children.Add(col1);
-
-            var col2 = BuildTodayContinuationColumn(today, today2Start, today2End);
-            col2.Margin = new Thickness(4, 0, 6, 0);
-            Grid.SetColumn(col2, 1);
-            layout.Children.Add(col2);
-
-            var future = BuildFutureColumns(days: 2, wide: true, marginLeft: 4);
+            var future = BuildFutureColumns(days: 2, wide: true, marginLeft: 2.5);
             Grid.SetColumn(future, 2);
+            Grid.SetRowSpan(future, 4);
             layout.Children.Add(future);
         }
-
         body.Children.Add(layout);
     }
 
-    private DockPanel BuildTodayColumn(List<Entry> today, int start, int end, bool showOverflow)
+    private Grid TodayPlots(List<Entry> today, int start, int end, int? continuationEnd = null, bool wide = false)
     {
-        var left = new DockPanel();
-        Dock(left, Tap(DateMark(), "今天的全部日程", () => openDay(now.Date), radius: 6, horizontalAlignment: HorizontalAlignment.Left));
+        var layout = new Grid();
+        layout.ColumnDefinitions.Add(new ColumnDefinition());
+        if (continuationEnd.HasValue) layout.ColumnDefinitions.Add(new ColumnDefinition());
+        // Extended Week reserves half the width for the two following days.
+        if (wide) layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
+
+        // Both plots share the space left by the actual header, strip and overflow heights.
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition());
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        layout.Children.Add(Tap(DateMark(), "今天的全部日程", () => openDay(now.Date), radius: 6, horizontalAlignment: HorizontalAlignment.Left));
+        int last = continuationEnd.HasValue ? 1 : 0;
+        double axis = last == 1 && end < 10 ? 25 : AxisWidth;
         var allDay = today.Where(e => e.AllDay).ToList();
         if (allDay.Count > 0)
         {
             var strip = AllDayStrip(now.Date, allDay);
-            strip.Margin = new Thickness(AxisWidth, 2, 0, 0);
-            Dock(left, strip);
+            strip.Margin = new Thickness(axis, 2, last == 1 ? 5 : 0, 0);
+            Grid.SetRow(strip, 1);
+            layout.Children.Add(strip);
         }
-        if (showOverflow)
+        for (int i = 0; i <= last; i++)
         {
-            var todayAfter = OverflowAfter(now.Date, today, end);
-            if (todayAfter.Count > 0)
-            {
-                var more = MoreIndicator(todayAfter, now.Date, leftInset: 0);
-                more.Margin = new Thickness(AxisWidth + 2, 2, 0, 0);
-                Dock(left, more, System.Windows.Controls.Dock.Bottom);
-            }
+            var canvas = Plot(now.Date, today, i == 0 ? start : end, i == 0 ? end : continuationEnd.GetValueOrDefault(), true, i == 0 ? axis : AxisWidth);
+            canvas.Margin = new Thickness(i == 0 ? 0 : 4, allDay.Count > 0 ? 10 : 16, i < last ? (wide ? 7 : 5) : wide ? 5 : 0, 2);
+            Grid.SetRow(canvas, 2);
+            Grid.SetColumn(canvas, i);
+            layout.Children.Add(canvas);
         }
-        var current = Plot(now.Date, today, start, end, true);
-        current.Margin = new Thickness(0, allDay.Count > 0 ? 10 : 14, 0, 2);
-        left.Children.Add(current);
-        return left;
-    }
-
-    private DockPanel BuildTodayContinuationColumn(List<Entry> today, int start, int end)
-    {
-        var col = new DockPanel();
-        var allDay = today.Where(e => e.AllDay).ToList();
-        // Keep vertical alignment with column 0's plot area (DateMark height 38 + optional AllDay strip)
-        double topSpacer = 38 + (allDay.Count > 0 ? 23 + 10 : 14);
-        Dock(col, new Border { Height = topSpacer });
-
-        var after = OverflowAfter(now.Date, today, end);
+        var after = OverflowAfter(now.Date, today, continuationEnd ?? end);
         if (after.Count > 0)
         {
-            var more = MoreIndicator(after, now.Date, leftInset: 0);
-            more.Margin = new Thickness(AxisWidth + 2, 2, 0, 0);
-            Dock(col, more, System.Windows.Controls.Dock.Bottom);
+            var more = MoreIndicator(after, now.Date, leftInset: 0, fontSize: 11.5);
+            more.Margin = new Thickness(last == 1 ? AxisWidth + (wide ? 4.5 : 7) : axis + 2, 0, 0, 0);
+            if (last == 1) more.RenderTransform = new TranslateTransform(0, -2.5);
+            Grid.SetRow(more, 3);
+            Grid.SetColumn(more, last);
+            layout.Children.Add(more);
         }
-
-        var canvas = Plot(now.Date, today, start, end, true);
-        canvas.Margin = new Thickness(0, 0, 0, 2);
-        col.Children.Add(canvas);
-        return col;
+        return layout;
     }
 
     private Grid BuildFutureColumns(int days, bool wide, double marginLeft)
@@ -198,7 +164,7 @@ public sealed partial class CalendarCard
         future.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(AxisWidth + (wide ? 1 : 0)) });
         for (int i = 0; i < days; i++)
         {
-            if (i > 0) future.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            if (i > 0) future.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(9) });
             future.ColumnDefinitions.Add(new ColumnDefinition());
         }
         future.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Day heading
@@ -210,12 +176,12 @@ public sealed partial class CalendarCard
         for (int i = 0; i < days; i++)
         {
             var day = next[i];
-            var label = Text(wide ? day.ToString("dddd", Dates.Chinese) : "明天", 11.5, muted, FontWeights.Medium);
+            var label = Text(wide ? day.ToString("dddd", Dates.Chinese) : "明天", 12, muted, FontWeights.Normal);
             string dayTip = showLunar
                 ? day.ToString("M月d日") + " " + Dates.LunarDate(day) + "的全部日程"
                 : day.ToString("M月d日") + "的全部日程";
             var heading = Tap(label, dayTip, () => openDay(day), radius: 4, horizontalAlignment: HorizontalAlignment.Left);
-            heading.Margin = new Thickness(0, wide ? 2 : 1, 0, wide && hasAllDay ? 6 : 4);
+            heading.Margin = new Thickness(0, 0, 0, wide && hasAllDay ? 6 : 4);
             int column = 1 + 2 * i;
             Grid.SetColumn(heading, column);
             future.Children.Add(heading);
@@ -230,7 +196,7 @@ public sealed partial class CalendarCard
             }
 
             var canvas = Plot(day, groups[i], start, end, false);
-            canvas.Margin = new Thickness(0, hasAllDay ? 9 : 10, 0, 0);
+            canvas.Margin = new Thickness(0, hasAllDay ? 9 : 8, 0, 0);
             Grid.SetRow(canvas, 2);
             Grid.SetColumn(canvas, column);
             future.Children.Add(canvas);
@@ -252,7 +218,7 @@ public sealed partial class CalendarCard
             }
         }
 
-        var axis = new Canvas { Margin = new Thickness(0, hasAllDay ? 9 : 10, 0, 0), ClipToBounds = true };
+        var axis = new Canvas { Margin = new Thickness(0, hasAllDay ? 9 : 8, 0, 0), ClipToBounds = true };
         axis.SizeChanged += (_, _) => DrawTicks(axis, start, end, 0, false, true);
         Grid.SetRow(axis, 2);
         future.Children.Add(axis);
@@ -327,10 +293,10 @@ public sealed partial class CalendarCard
         return (start, end);
     }
 
-    private Canvas Plot(DateTime date, List<Entry> entries, int start, int end, bool current)
+    private Canvas Plot(DateTime date, List<Entry> entries, int start, int end, bool current, double gutter = 0)
     {
         var canvas = new Canvas { ClipToBounds = true, Background = Brushes.Transparent };
-        canvas.SizeChanged += (_, _) => DrawTimeline(canvas, date, entries, start, end, current);
+        canvas.SizeChanged += (_, _) => DrawTimeline(canvas, date, entries, start, end, current, gutter);
         return canvas;
     }
 
@@ -351,8 +317,15 @@ public sealed partial class CalendarCard
         for (int h = start; h <= end; h++)
         {
             double y = TickOffset + (h - start) * step;
-            if (labels) Place(canvas, Text($"{h % 24} 时", 10, muted), 0, y - 7);
-            if (lines) Place(canvas, new Border { Width = canvas.ActualWidth - inset, Height = 0.65, Background = rule }, inset, y);
+            if (labels)
+            {
+                var label = Text($"{h % 24} 时", 11, muted, FontWeights.Medium);
+                label.Width = Math.Max(0, (lines ? inset : canvas.ActualWidth) - 4);
+                label.TextAlignment = TextAlignment.Right;
+                label.TextTrimming = TextTrimming.None;
+                Place(canvas, label, 0, y - 6.5);
+            }
+            if (lines) Place(canvas, new Border { Width = canvas.ActualWidth - inset, Height = 0.55, Background = Paint("#C6C6C8", "#505054") }, inset, y);
         }
     }
 
@@ -363,22 +336,41 @@ public sealed partial class CalendarCard
         rows.RowDefinitions.Add(new RowDefinition { Height = new GridLength(travelHeight) });
         rows.RowDefinitions.Add(new RowDefinition());
 
-        // Align the final travel dot to the start of the solid rail, including when
-        // the top of the travel interval lies outside the displayed hours.
-        if (travelHeight > 0)
+        var effectiveTravel = EffectiveTravel(ev);
+        if (travelHeight > 0 && effectiveTravel > TimeSpan.Zero)
         {
+            const double diameter = 2.8, pitch = 5.65, minLabelHeight = 21;
+            double topInset = travelHeight < minLabelHeight ? 3 : 2;
             var dots = new Canvas
             {
-                Width = RailWidth,
-                Margin = new Thickness(3, 0, 0, 0),
+                Width = diameter,
+                Margin = new Thickness(3 + (RailWidth - diameter) / 2, 0, 0, 0),
                 HorizontalAlignment = HorizontalAlignment.Left,
                 ClipToBounds = true
             };
-            for (double y = travelHeight - 2 * RailWidth; y >= 1; y -= 2 * RailWidth)
-                Place(dots, new Ellipse { Width = RailWidth, Height = RailWidth, Fill = colors.Accent }, 0, y);
-            if (dots.Children.Count == 0 && travelHeight >= RailWidth)
-                Place(dots, new Ellipse { Width = RailWidth, Height = RailWidth, Fill = colors.Accent }, 0, (travelHeight - RailWidth) / 2);
+            for (double y = travelHeight - pitch + (travelHeight >= minLabelHeight ? 2 : 0); y >= topInset; y -= pitch)
+                Place(dots, new Ellipse { Width = diameter, Height = diameter, Fill = colors.Accent }, 0, y);
+            if (dots.Children.Count == 0 && travelHeight >= diameter)
+                Place(dots, new Ellipse { Width = diameter, Height = diameter, Fill = colors.Accent }, 0, (travelHeight - diameter) / 2);
             rows.Children.Add(dots);
+
+            if (travelHeight >= minLabelHeight)
+            {
+                var travel = Text(FormatTravelDuration(effectiveTravel), 12, colors.SubText);
+                travel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                if (travel.DesiredSize.Width + 13 <= width && travel.DesiredSize.Height + 5 <= travelHeight)
+                {
+                    travel.VerticalAlignment = VerticalAlignment.Top;
+                    travel.Margin = new Thickness(10, 4, 3, 0);
+                    rows.Children.Add(travel);
+                }
+            }
+            if (travelHeight < height)
+                rows.Children.Add(new Border
+                {
+                    Height = .55, VerticalAlignment = VerticalAlignment.Bottom,
+                    Background = colors.Divider
+                });
         }
 
         if (travelHeight < height)
@@ -394,25 +386,26 @@ public sealed partial class CalendarCard
             Grid.SetRow(rail, 1);
             rows.Children.Add(rail);
 
-            double bodyHeight = height - travelHeight;
-            var labels = new StackPanel { Margin = new Thickness(8.5, 1.5, 4, 0), VerticalAlignment = VerticalAlignment.Top, ClipToBounds = true };
+            const double bodyFont = 12.5, lineHeight = 15.5, topPadding = 2;
+            double bodyHeight = height - travelHeight - topPadding;
+            var labels = new StackPanel { Margin = new Thickness(9, topPadding, 3, 0), VerticalAlignment = VerticalAlignment.Top, ClipToBounds = true };
             bool hasLocation = !string.IsNullOrWhiteSpace(ev.Location);
-            var title = Text(ev.Title, 11, colors.Text, FontWeights.SemiBold);
-            title.TextWrapping = hasLocation && bodyHeight < 52 ? TextWrapping.NoWrap : TextWrapping.Wrap;
-            title.MaxHeight = hasLocation ? 28 : 30;
-            TightLines(title, 14);
+            var title = Text(ev.Title, bodyFont, colors.Text, FontWeights.SemiBold);
+            title.TextWrapping = bodyHeight < (hasLocation ? 4 : 3) * lineHeight ? TextWrapping.NoWrap : TextWrapping.Wrap;
+            title.MaxHeight = 2 * lineHeight;
+            TightLines(title, lineHeight);
             labels.Children.Add(title);
 
-            if (bodyHeight >= 25)
+            if (bodyHeight >= 2 * lineHeight)
             {
-                var startText = Text(ev.Start.ToString("HH:mm"), 10.5, colors.SubText);
-                TightLines(startText, 13.5);
+                var startText = Text(ev.Start.ToString("HH:mm"), bodyFont, colors.SubText);
+                TightLines(startText, lineHeight);
                 labels.Children.Add(startText);
             }
-            if (hasLocation && bodyHeight >= 39)
+            if (hasLocation && bodyHeight >= 3 * lineHeight)
             {
-                var locText = Text(ev.Location, 10.5, colors.SubText);
-                TightLines(locText, 13.5);
+                var locText = Text(ev.Location, bodyFont, colors.SubText);
+                TightLines(locText, lineHeight);
                 labels.Children.Add(locText);
             }
 
@@ -420,23 +413,21 @@ public sealed partial class CalendarCard
             rows.Children.Add(labels);
         }
 
-        var shape = new Border { CornerRadius = new CornerRadius(4.5), Background = colors.Wash, Child = rows };
+        var shape = new Border { CornerRadius = new CornerRadius(4), Background = colors.Wash, Child = rows };
         string name = ev.Source.Name + " · " + ev.Title + " · " + ev.TimeRange;
-        var effectiveTravel = EffectiveTravel(ev);
         if (effectiveTravel > TimeSpan.Zero)
             name += $" · {(ev.Start - effectiveTravel):HH:mm} 出发（行程 {(int)effectiveTravel.TotalMinutes} 分钟）";
         if (!string.IsNullOrWhiteSpace(ev.Location))
             name += " · " + ev.Location;
-        var button = Tap(shape, name, () => openEvent(ev), highlightBackground: false, radius: 4.5, tooltip: BuildEventToolTip(ev));
+        var button = Tap(shape, name, () => openEvent(ev), highlightBackground: false, radius: 4, tooltip: BuildEventToolTip(ev));
         button.Width = width;
         button.Height = height;
         button.ClipToBounds = true;
         return button;
     }
 
-    private void DrawTimeline(Canvas canvas, DateTime date, List<Entry> all, int start, int end, bool current)
+    private void DrawTimeline(Canvas canvas, DateTime date, List<Entry> all, int start, int end, bool current, double gutter)
     {
-        double gutter = current ? AxisWidth : 0;
         DrawTicks(canvas, start, end, gutter, true, current);
         double step = Step(canvas, start, end);
         if (step <= 0 || canvas.ActualWidth <= gutter) return;
@@ -471,7 +462,7 @@ public sealed partial class CalendarCard
                 double height = ev.End > from && ev.Start < until ? Math.Max(16, rawHeight) : Math.Max(4, rawHeight);
                 double travelHeight = ev.Start >= until ? height :
                     Math.Clamp((ev.Start - from).TotalHours * step + TickOffset - top, 0, Math.Max(0, rawHeight));
-                var block = TimedBlock(ev, Math.Max(1, width - 1), height, travelHeight);
+                var block = TimedBlock(ev, Math.Max(1, width - (ends.Count > 1 ? 1 : 0)), height, travelHeight);
                 Place(canvas, block, gutter + lane * width, top);
             }
         }

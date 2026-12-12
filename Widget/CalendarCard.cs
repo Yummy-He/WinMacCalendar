@@ -58,7 +58,38 @@ public sealed partial class CalendarCard
     private readonly bool showMonthDots;
     private readonly bool showLunar;
     private readonly DockPanel body = new();
+    private readonly Thickness cardPadding;
     public readonly Border Root;
+
+    private static readonly ConcurrentDictionary<(double Width, double Height, double Radius, double Inset), StreamGeometry> Shells = new();
+
+    private static StreamGeometry Shell(Size size, double inset) =>
+        Shells.GetOrAdd((size.Width, size.Height, 28, inset), static key =>
+        {
+            double lo = key.Inset, right = key.Width - lo, bottom = key.Height - lo;
+            double r = key.Radius - lo;
+            var geometry = new StreamGeometry();
+            using (var path = geometry.Open())
+            {
+                // Three cubic segments per corner, in local coordinates measured
+                // from the vertex along the incoming and outgoing edges.
+                void Corner(double x, double y, int dx, int dy)
+                {
+                    Point P(double u, double v) => new(x + r * (dx * u + dy * v), y + r * (dy * u - dx * v));
+                    path.LineTo(P(1.528665, 0), true, true);
+                    path.BezierTo(P(1.088493, 0), P(.868407, 0), P(.669935, .065496), true, true);
+                    path.BezierTo(P(.450352, .137958), P(.137958, .450352), P(.065496, .669935), true, true);
+                    path.BezierTo(P(0, .868407), P(0, 1.088493), P(0, 1.528665), true, true);
+                }
+                path.BeginFigure(new Point(key.Width / 2, lo), true, true);
+                Corner(right, lo, -1, 0);
+                Corner(right, bottom, 0, -1);
+                Corner(lo, bottom, 1, 0);
+                Corner(lo, lo, 0, 1);
+            }
+            geometry.Freeze();
+            return geometry;
+        });
 
     public CalendarCard(
         Variant variant,
@@ -88,32 +119,33 @@ public sealed partial class CalendarCard
 
         byte surfaceAlpha = (byte)Math.Round(Math.Clamp(opacity, 0.65, 1.0) * 255);
         paper = Palette.Alpha(night ? "#242426" : "#FFFFFF", surfaceAlpha);
-        ink = Paint("#1C1C1E", "#F5F5F7");
-        muted = Paint("#86868B", "#98989D");
+        ink = Paint("#000000", "#F5F5F7");
+        muted = Paint("#8A8A8D", "#98989D");
         subtle = Paint("#AEAEB2", "#636366");
         rule = Paint("#D7D7D7", "#505054");
         hover = Paint("#F2F2F7", "#323236");
-        red = Paint("#FF3B30", "#FF453A");
+        red = Paint("#FF383C", "#FF453A");
         borderBrush = night ? Palette.Alpha("#FFFFFF", 28) : Palette.Alpha("#000000", 20);
 
         var surface = new Grid();
         surface.Children.Add(body);
 
-        Root = new Border
+        cardPadding = variant switch
         {
-            Background = paper,
-            BorderBrush = borderBrush,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(24),
-            Padding = variant switch
-            {
-                Variant.Month => effectiveDetailedLunar ? new Thickness(11, 12, 11, 10) : new Thickness(13, 14, 13, 12),
-                Variant.Summary => new Thickness(20, 20, 20, 18),
-                Variant.Agenda => new Thickness(20, 22, 20, 16),
-                _ => new Thickness(18, 15, 18, 16)
-            },
-            Child = surface
+            Variant.Month => effectiveDetailedLunar ? new Thickness(11, 12, 11, 10) : new Thickness(14.5, 20.5, 14.5, 17.5),
+            Variant.Date => new Thickness(12, 16, 12, 16),
+            Variant.Agenda => new Thickness(20.25, 20.5, 20.25, 15.5),
+            Variant.ShortTimeline or Variant.Week => new Thickness(20.25, 21.5, 20.25, 17.5),
+            _ => new Thickness(20.25, 20, 20.25, 17)
         };
+        var size = Sizes[(int)variant];
+        var shell = new Grid { Clip = Shell(size, 0) };
+        shell.Children.Add(new Path
+        {
+            Data = Shell(size, .5), Fill = paper, Stroke = borderBrush, StrokeThickness = 1
+        });
+        shell.Children.Add(new Border { Padding = cardPadding, Child = surface });
+        Root = new Border { Child = shell };
         TextOptions.SetTextFormattingMode(Root, TextFormattingMode.Ideal);
         TextOptions.SetTextRenderingMode(Root, TextRenderingMode.ClearType);
 
@@ -278,9 +310,10 @@ public sealed partial class CalendarCard
     private IEnumerable<Entry> Day(DateTime day) => entries.Where(e => e.On(day)).OrderByDescending(e => e.AllDay).ThenBy(e => e.Start);
     private string DayName(DateTime date) => date == now.Date.AddDays(1) ? "明天" : date.ToString("M月d日 dddd", Dates.Chinese);
 
-    private StackPanel Caption(string title, string lunar, double size, bool current)
+    private StackPanel Caption(string title, string lunar, double size, bool current, double height = double.NaN)
     {
         var row = Row();
+        row.Height = height;
         row.Children.Add(Text(title, size, current ? red : muted, current ? FontWeights.SemiBold : FontWeights.Medium));
         if (showLunar && !string.IsNullOrEmpty(lunar))
         {
@@ -302,15 +335,15 @@ public sealed partial class CalendarCard
         var first = new DateTime(month.Year, month.Month, 1);
         var anchor = month.Year == now.Year && month.Month == now.Month ? now : first;
         var caption = showLunar
-            ? Caption(month.ToString("M月"), Dates.LunarDate(anchor), detail ? 10.5 : 11, true)
-            : Caption(Dates.ChineseMonthName(month.Month), "", 11, true);
-        caption.Margin = new Thickness(detail ? 3 : 4, 0, 0, 0);
+            ? Caption(month.ToString("M月"), Dates.LunarDate(anchor), detail ? 10.5 : 12, true)
+            : Caption(Dates.ChineseMonthName(month.Month), "", 12, true);
+        caption.Margin = new Thickness(detail ? 3 : 6.5, 0, 0, 0);
         Dock(body, caption);
 
-        var weekdays = new UniformGrid { Columns = 7, Rows = 1, Margin = new Thickness(0, detail ? 3.5 : 6, 0, detail ? 2 : 3.5) };
+        var weekdays = new UniformGrid { Columns = 7, Rows = 1, Margin = new Thickness(0, detail ? 3.5 : 7.5, 0, detail ? 2 : 3.5) };
         foreach (char d in "一二三四五六日")
         {
-            var t = Text(d.ToString(), detail ? 9 : 9.5, d is '六' or '日' ? muted : ink, FontWeights.SemiBold);
+            var t = Text(d.ToString(), detail ? 9 : 11, d is '六' or '日' ? muted : ink, FontWeights.SemiBold);
             t.HorizontalAlignment = HorizontalAlignment.Center;
             weekdays.Children.Add(t);
         }
@@ -357,14 +390,15 @@ public sealed partial class CalendarCard
             }
             else
             {
-                double circleSize = weeks == 6 ? 18.5 : 19.5;
-                double numSize = weeks == 6 ? 10.5 : 11;
+                double circleSize = weeks == 6 ? (showMonthDots ? 13.75 : 16.5) : 20.5;
+                double numSize = weeks == 6 ? 10.5 : 11.5;
                 var num = Text(date.Day.ToString(), numSize, today ? Brushes.White : weekend ? muted : ink, FontWeights.SemiBold);
                 num.HorizontalAlignment = HorizontalAlignment.Center;
                 num.VerticalAlignment = VerticalAlignment.Center;
                 num.Margin = new Thickness(0, -0.5, 0, 0);
 
                 var circle = new Grid { Width = circleSize, Height = circleSize, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                if (weeks == 6 && showMonthDots) circle.Margin = new Thickness(0, 0, 0, 3);
                 if (today) circle.Children.Add(new Ellipse { Fill = red });
                 circle.Children.Add(num);
                 if (showLunar && ld == "初一" && !today)
@@ -414,8 +448,8 @@ public sealed partial class CalendarCard
     {
         var row = Row();
         row.Height = 38;
-        var num = Text(now.Day.ToString(), 36, ink, FontWeights.Regular);
-        num.Margin = new Thickness(-1, -3, 1, 0);
+        var num = Text(now.Day.ToString(), 38, ink, FontWeights.Regular);
+        num.Margin = new Thickness(0, -3, 0, 0);
         row.Children.Add(num);
 
         var (_, day) = Dates.Parts(now);
@@ -424,10 +458,10 @@ public sealed partial class CalendarCard
             : [(Dates.Weekday(now), red)];
         foreach (var (s, brush) in sideCols)
         {
-            var glyphs = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var glyphs = new StackPanel { VerticalAlignment = VerticalAlignment.Center, RenderTransform = new TranslateTransform(0, -1) };
             foreach (char c in s)
             {
-                var glyph = Text(c.ToString(), 10.5, brush, FontWeights.Medium);
+                var glyph = Text(c.ToString(), 11.75, brush, FontWeights.Medium);
                 glyph.TextTrimming = TextTrimming.None;
                 glyph.HorizontalAlignment = HorizontalAlignment.Center;
                 glyphs.Children.Add(new Grid { Height = 13, Children = { glyph } });
@@ -436,7 +470,7 @@ public sealed partial class CalendarCard
             {
                 BorderBrush = rule,
                 BorderThickness = new Thickness(0.7, 0, 0, 0),
-                Padding = new Thickness(5, 0, 0, 0),
+                Padding = new Thickness(7, 0, 0, 0),
                 Margin = new Thickness(5, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = glyphs
@@ -449,11 +483,12 @@ public sealed partial class CalendarCard
     {
         var group = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var heading = Row();
+        heading.Margin = new Thickness(0, -1, 0, 1);
         heading.HorizontalAlignment = HorizontalAlignment.Center;
         if (showLunar)
         {
-            heading.Children.Add(Text(Dates.Weekday(now), 21, red, FontWeights.SemiBold));
-            heading.Children.Add(Text(" " + now.ToString("M月"), 21, muted, FontWeights.SemiBold));
+            heading.Children.Add(Text(Dates.Weekday(now), 22, red, FontWeights.SemiBold));
+            heading.Children.Add(Text(" " + now.ToString("M月"), 22, muted, FontWeights.SemiBold));
         }
         else
         {
@@ -463,26 +498,35 @@ public sealed partial class CalendarCard
 
         var line = Row();
         line.HorizontalAlignment = HorizontalAlignment.Center;
-        line.Margin = new Thickness(0, 12, 0, 0);
-        var numeral = new FormattedText(now.Day.ToString(), Dates.Chinese, FlowDirection.LeftToRight,
-            new Typeface(WidgetFonts.Display, FontStyles.Normal, FontWeights.Medium, FontStretches.Normal),
-            100, ink, 1);
-        var outline = numeral.BuildGeometry(new Point(0, 0));
-        const double capHeight = 72;
+        var face = new Typeface(WidgetFonts.Rounded, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+        string number = now.Day.ToString(Dates.Chinese);
+        // Position by ink bounds so the narrow 1 does not introduce extra side bearings.
+        var outlines = new GeometryGroup();
+        double width = 0;
+        foreach (char digit in number)
+        {
+            var numeral = new FormattedText(digit.ToString(), Dates.Chinese, FlowDirection.LeftToRight, face, 100, ink, 1);
+            var outline = numeral.BuildGeometry(new Point());
+            var bounds = outline.Bounds;
+            double height = digit == '1' ? 72.5 : 74;
+            double scale = height / bounds.Height;
+            if (width > 0) width += digit == '1' ? 9 : 10.5;
+            outline.Transform = new MatrixTransform(scale, 0, 0, scale, width - bounds.Left * scale, 74 - bounds.Bottom * scale);
+            outlines.Children.Add(outline);
+            width += bounds.Width * scale;
+        }
+        outlines.Freeze();
         var digits = new Path
         {
-            Data = outline,
-            Fill = ink,
-            Stroke = ink,
-            StrokeThickness = 2.4,
-            StrokeLineJoin = PenLineJoin.Round,
-            Stretch = Stretch.Fill,
-            Width = 0.97 * capHeight * outline.Bounds.Width / outline.Bounds.Height,
-            Height = capHeight,
+            Data = outlines, Fill = ink, Width = width, Height = 74,
             VerticalAlignment = VerticalAlignment.Center,
-            RenderTransform = new TranslateTransform(0, -5)
+            RenderTransform = new TranslateTransform(0, -5.75)
         };
-        AutomationProperties.SetName(digits, now.Day.ToString());
+        // Optically center the pair with the vertical lunar column.
+        bool narrowEnding = number.EndsWith('1');
+        double offset = number.Length == 1 ? 0 : narrowEnding ? -3.5 : -0.75;
+        line.Margin = new Thickness(offset, 12, -offset, 0);
+        AutomationProperties.SetName(digits, number);
         line.Height = 86;
         line.Children.Add(digits);
 
@@ -491,14 +535,14 @@ public sealed partial class CalendarCard
         string sideText = showLunar ? Dates.LunarDate(now) : now.ToString("dddd", Dates.Chinese);
         Brush sideFill = showLunar ? ink : red;
         bool longLunar = showLunar && sideText.Length > 4;
-        double glyphSize = showLunar ? (longLunar ? 14.5 : 17.5) : 20.5;
-        double step = showLunar ? (longLunar ? 14.5 : 18.0) : 23.0;
+        double glyphSize = showLunar ? (longLunar ? 14.5 : 17.75) : 20.5;
+        double step = showLunar ? (longLunar ? 14.5 : 18.5) : 23.0;
         var sideTypeface = new Typeface(WidgetFonts.Text, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
         var sideCol = new StackPanel
         {
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(now.Day < 10 ? (showLunar ? 7 : 8) : (showLunar ? 5 : 6), 0, 0, 0),
-            RenderTransform = new TranslateTransform(0, -5.5)
+            Margin = new Thickness(now.Day < 10 ? (showLunar ? 7 : 8) : (showLunar ? (narrowEnding ? 9.5 : 7) : 6), 0, 0, 0),
+            RenderTransform = new TranslateTransform(0, -6.25)
         };
         AutomationProperties.SetName(sideCol, sideText);
         foreach (char c in sideText)
