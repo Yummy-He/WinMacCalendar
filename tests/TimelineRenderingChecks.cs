@@ -190,7 +190,7 @@ internal static partial class Program
             face.TryGetGlyphTypeface(out var glyphs) && glyphs.FontUri.LocalPath.EndsWith("SF-Pro-Rounded-Semibold.otf", StringComparison.OrdinalIgnoreCase) &&
             glyphs.CharacterToGlyphMap.Keys.Order().SequenceEqual(Enumerable.Range('0', 10)),
             "内置圆体应只包含 0–9，且解析到 Semibold 字体文件");
-        foreach (var (date, left, top, right) in new[] { (evening, 67, 123, 197), (day, 55, 120, 222) })
+        foreach (var (date, left, top, right) in new[] { (evening, 67, 123, 197), (day, 55, 120, 222), (new DateTime(2026, 12, 24, 22, 23, 0), 45, 120, 244) })
         {
             var root = Render(Variant.Date, date, []);
             var number = date.Day.ToString();

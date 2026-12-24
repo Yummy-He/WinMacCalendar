@@ -500,20 +500,24 @@ public sealed partial class CalendarCard
         line.HorizontalAlignment = HorizontalAlignment.Center;
         var face = new Typeface(WidgetFonts.Rounded, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
         string number = now.Day.ToString(Dates.Chinese);
-        // Position by ink bounds so the narrow 1 does not introduce extra side bearings.
+        // Position by ink bounds using SF Pro Rounded's real side bearings so narrow '1' keeps
+        // breathing room while wide pairs like '24'/'28'/'30' stay compact and centered.
         var outlines = new GeometryGroup();
-        double width = 0;
+        double width = 0, prevRsb = 0;
         foreach (char digit in number)
         {
             var numeral = new FormattedText(digit.ToString(), Dates.Chinese, FlowDirection.LeftToRight, face, 100, ink, 1);
             var outline = numeral.BuildGeometry(new Point());
             var bounds = outline.Bounds;
-            double height = digit == '1' ? 72.5 : 74;
+            double height = digit == '1' ? 72.5 : digit == '4' ? 72.9 : 73.6;
             double scale = height / bounds.Height;
-            if (width > 0) width += digit == '1' ? 9 : 10.5;
-            outline.Transform = new MatrixTransform(scale, 0, 0, scale, width - bounds.Left * scale, 74 - bounds.Bottom * scale);
+            double lsb = bounds.Left * scale;
+            double rsb = (numeral.Width - bounds.Right) * scale;
+            if (width > 0) width += Math.Max(2.5, (prevRsb + lsb) * 0.72 - 2.5);
+            outline.Transform = new MatrixTransform(scale, 0, 0, scale, width - lsb, 74 - bounds.Bottom * scale);
             outlines.Children.Add(outline);
             width += bounds.Width * scale;
+            prevRsb = rsb;
         }
         outlines.Freeze();
         var digits = new Path
@@ -524,7 +528,10 @@ public sealed partial class CalendarCard
         };
         // Optically center the pair with the vertical lunar column.
         bool narrowEnding = number.EndsWith('1');
-        double offset = number.Length == 1 ? 0 : narrowEnding ? -3.5 : -0.75;
+        bool widePair = number.Length == 2 && !number.StartsWith('1') && !narrowEnding;
+        double offset = number.Length == 1 ? 0
+            : narrowEnding ? (number.StartsWith('1') ? -3.5 : -1.5)
+            : widePair ? 1.25 : -0.75;
         line.Margin = new Thickness(offset, 12, -offset, 0);
         AutomationProperties.SetName(digits, number);
         line.Height = 86;
@@ -538,10 +545,14 @@ public sealed partial class CalendarCard
         double glyphSize = showLunar ? (longLunar ? 14.5 : 17.75) : 20.5;
         double step = showLunar ? (longLunar ? 14.5 : 18.5) : 23.0;
         var sideTypeface = new Typeface(WidgetFonts.Text, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+        double sideGap = now.Day < 10 ? (showLunar ? 7 : 8)
+            : !showLunar ? (widePair ? 5 : 6)
+            : narrowEnding ? 9.5
+            : widePair ? 4.5 : 7;
         var sideCol = new StackPanel
         {
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(now.Day < 10 ? (showLunar ? 7 : 8) : (showLunar ? (narrowEnding ? 9.5 : 7) : 6), 0, 0, 0),
+            Margin = new Thickness(sideGap, 0, 0, 0),
             RenderTransform = new TranslateTransform(0, -6.25)
         };
         AutomationProperties.SetName(sideCol, sideText);
